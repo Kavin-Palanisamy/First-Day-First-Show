@@ -1,0 +1,17 @@
+# Secrets & local env
+.env
+.env.*
+!.env.example
+
+# Generated secret ratings, downloaded images & seed cache (never committed)
+netlify/functions/ratings.json
+public/posters/
+public/backdrops/
+.seed-cache/
+
+# Dependencies & build output
+node_modules/
+dist/
+.netlify/
+*.local
+*.tsbuildinfo
