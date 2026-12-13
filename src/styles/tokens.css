@@ -1,0 +1,102 @@
+@import "tailwindcss";
+
+:root {
+  /* Core Theatre Colours */
+  --fdf-night: #0E0B14;
+  --fdf-stage: #16121F;
+  --fdf-stage-edge: #261F34;
+  --fdf-screen-white: #F6F1E7;
+  --fdf-paper-warm: #EAE1D0;
+  --fdf-ash: #A79FB5;
+  --fdf-ink: #17121E;
+  --fdf-marigold: #FFB000;
+  --fdf-marigold-deep: #CC8400;
+  --fdf-kumkum: #E0245E;
+  --fdf-leaf: #1FA67A;
+
+  /* Typography */
+  --font-display: 'Anek Latin', 'Anek Tamil', system-ui, sans-serif;
+  --font-body: 'Anek Latin', 'Anek Tamil', system-ui, sans-serif;
+
+  /* Motion Durations */
+  --motion-projector: 1200ms;
+  --motion-counter: 180ms;
+  --motion-backdrop-zoom: 28s;
+}
+
+@layer base {
+  html,
+  body {
+    background-color: var(--fdf-night);
+    color: var(--fdf-screen-white);
+    font-family: var(--font-body);
+    overflow-x: hidden;
+  }
+}
+
+/* Display Condensed Typography (Extra-Bold Condensed) */
+.font-display-condensed {
+  font-family: var(--font-display);
+  font-weight: 800;
+  font-variation-settings: "wdth" 75, "wght" 800;
+  letter-spacing: -0.02em;
+}
+
+.font-display-bold {
+  font-family: var(--font-display);
+  font-weight: 700;
+  font-variation-settings: "wdth" 85, "wght" 700;
+}
+
+.tabular-money {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: "tnum" 1;
+}
+
+/* Perforated Paper Ticket Stub Geometry */
+.ticket-stub {
+  position: relative;
+  --notch-r: 7px;
+  background-color: var(--fdf-screen-white);
+  color: var(--fdf-ink);
+  mask-image:
+    radial-gradient(circle at 0 50%, transparent var(--notch-r), black calc(var(--notch-r) + 0.5px)),
+    radial-gradient(circle at 100% 50%, transparent var(--notch-r), black calc(var(--notch-r) + 0.5px));
+  mask-position: left center, right center;
+  mask-size: 51% 100%, 51% 100%;
+  mask-repeat: no-repeat;
+}
+
+.ticket-stub-dark {
+  position: relative;
+  --notch-r: 7px;
+  background-color: var(--fdf-stage);
+  color: var(--fdf-screen-white);
+  mask-image:
+    radial-gradient(circle at 0 50%, transparent var(--notch-r), black calc(var(--notch-r) + 0.5px)),
+    radial-gradient(circle at 100% 50%, transparent var(--notch-r), black calc(var(--notch-r) + 0.5px));
+  mask-position: left center, right center;
+  mask-size: 51% 100%, 51% 100%;
+  mask-repeat: no-repeat;
+}
+
+/* Slow Cinema Backdrop Ken Burns Zoom (transform only) */
+@keyframes fdf-backdrop-drift {
+  0% {
+    transform: scale(1) translate3d(0, 0, 0);
+  }
+  100% {
+    transform: scale(1.07) translate3d(-0.5%, -0.5%, 0);
+  }
+}
+
+.animate-backdrop-drift {
+  animation: fdf-backdrop-drift var(--motion-backdrop-zoom) linear infinite alternate;
+  will-change: transform;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-backdrop-drift {
+    animation: none;
+  }
+}
