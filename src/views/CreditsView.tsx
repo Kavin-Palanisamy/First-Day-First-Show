@@ -39,9 +39,9 @@ export function CreditsView({ onBack }: CreditsViewProps) {
             First Day First Show
           </h2>
           <p className="text-sm sm:text-base text-[#17121E]/85 mt-2 leading-relaxed">
-            First Day First Show is a free, strictly non-commercial personal party game built for
-            friends to host live movie auctions at home. No film data or ratings are sold,
-            monetized, or redistributed as a public database.
+            First Day First Show — Indian Heroines Auction is a free, strictly non-commercial
+            private party game built for friends to run live IPL-style casting auctions at home. No
+            profiles or scores are sold, monetized, or redistributed as a public database.
           </p>
         </section>
 
@@ -101,6 +101,20 @@ export function CreditsView({ onBack }: CreditsViewProps) {
           <p className="text-sm text-[#EAE1D0] mt-1">
             The Open Movie Database (OMDb API) was used during development and seed verification for
             IMDb cross-referencing.
+          </p>
+        </section>
+
+        {/* Affiliation & Takedown Note */}
+        <section className="border-2 border-[#261F34] bg-[#16121F] p-6 sm:p-8">
+          <h3 className="font-display-condensed text-2xl uppercase text-[#FFB000]">
+            Respect &amp; Takedown Policy
+          </h3>
+          <p className="text-sm text-[#EAE1D0] mt-1">
+            Not affiliated with or endorsed by any person shown.
+          </p>
+          <p className="text-sm text-[#A79FB5] mt-2">
+            Want a name removed? Tell the host. Removed names are added to{' '}
+            <code className="text-[#F6F1E7]">removed.json</code> and excluded by the seed script.
           </p>
         </section>
       </main>

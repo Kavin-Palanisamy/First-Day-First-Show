@@ -2,15 +2,32 @@ import { LOT_DURATION_MS } from '../engine/auctionRules';
 
 interface FilmReelTimerProps {
   remainingMs: number;
+  durationMs?: number;
   isOpen: boolean;
   hasBids: boolean;
+  compact?: boolean;
+  openSubtext?: string;
+  closedWithLeaderSubtext?: string;
+  closedEmptySubtext?: string;
 }
 
-export function FilmReelTimer({ remainingMs, isOpen, hasBids }: FilmReelTimerProps) {
-  const clampedMs = Math.max(0, Math.min(LOT_DURATION_MS, remainingMs));
+export function FilmReelTimer({
+  remainingMs,
+  durationMs = LOT_DURATION_MS,
+  isOpen,
+  hasBids,
+  compact = false,
+  openSubtext,
+  closedWithLeaderSubtext = 'Signed by highest studio',
+  closedEmptySubtext = 'No studio signed this lot',
+}: FilmReelTimerProps) {
+  const safeDuration = Math.max(1000, durationMs);
+  const clampedMs = Math.max(0, Math.min(safeDuration, remainingMs));
   const secondsLeft = Math.ceil(clampedMs / 1000);
-  const progress = clampedMs / LOT_DURATION_MS;
+  const progress = clampedMs / safeDuration;
   const isUrgent = isOpen && clampedMs > 0 && clampedMs <= 3000;
+  const resolvedOpenSubtext =
+    openSubtext ?? `${Math.round(safeDuration / 1000)}s clock resets on every valid bid`;
 
   const radius = 58;
   const circumference = 2 * Math.PI * radius;
@@ -20,15 +37,21 @@ export function FilmReelTimer({ remainingMs, isOpen, hasBids }: FilmReelTimerPro
     ? hasBids
       ? 'HAMMER DOWN'
       : 'PASSED'
-    : clampedMs <= 1200
-      ? 'GOING TWICE…'
-      : clampedMs <= 3000
-        ? 'GOING ONCE…'
-        : 'ON THE BLOCK';
+    : clampedMs === 0
+      ? 'CLOSING LOT…'
+      : clampedMs <= 1200
+        ? 'GOING TWICE…'
+        : clampedMs <= 3000
+          ? 'GOING ONCE…'
+          : 'ON THE BLOCK';
 
   return (
-    <div className="flex items-center gap-4">
-      <div className="relative w-32 h-32 sm:w-36 sm:h-36 flex items-center justify-center shrink-0">
+    <div className={`flex items-center min-w-0 ${compact ? 'gap-2.5' : 'gap-4'}`}>
+      <div
+        className={`relative flex items-center justify-center shrink-0 ${
+          compact ? 'w-20 h-20' : 'w-28 h-28 sm:w-32 sm:h-32'
+        }`}
+      >
         <svg viewBox="0 0 140 140" className="w-full h-full -rotate-90">
           {/* Outer film-reel sprocket ring */}
           <circle
@@ -66,32 +89,32 @@ export function FilmReelTimer({ remainingMs, isOpen, hasBids }: FilmReelTimerPro
 
         <div className="absolute inset-0 flex flex-col items-center justify-center">
           <span
-            className={`font-display-condensed text-4xl sm:text-5xl leading-none tabular-money ${
-              isUrgent ? 'text-[#E0245E]' : 'text-[#F6F1E7]'
-            }`}
+            className={`font-display-condensed leading-none tabular-money ${
+              compact ? 'text-2xl' : 'text-3xl sm:text-4xl'
+            } ${isUrgent ? 'text-[#E0245E]' : 'text-[#F6F1E7]'}`}
           >
             {isOpen ? `${secondsLeft}s` : '0s'}
           </span>
-          <span className="text-[10px] font-bold tracking-[0.18em] uppercase text-[#A79FB5] mt-1">
+          <span className="text-[9px] font-bold tracking-[0.16em] uppercase text-[#A79FB5] mt-0.5">
             CLOCK
           </span>
         </div>
       </div>
 
-      <div className="flex flex-col">
+      <div className="flex flex-col min-w-0">
         <span
-          className={`text-xs sm:text-sm font-extrabold tracking-[0.2em] uppercase ${
-            isUrgent ? 'text-[#E0245E]' : 'text-[#FFB000]'
-          }`}
+          className={`font-extrabold tracking-[0.16em] uppercase leading-tight ${
+            compact ? 'text-[11px]' : 'text-xs sm:text-sm'
+          } ${isUrgent ? 'text-[#E0245E]' : 'text-[#FFB000]'}`}
         >
           {urgencyLabel}
         </span>
-        <span className="text-xs text-[#A79FB5] mt-1 max-w-[16ch]">
+        <span className={`text-[11px] text-[#A79FB5] mt-1 ${compact ? 'max-w-[13ch]' : 'max-w-[16ch]'}`}>
           {isOpen
-            ? '10s clock resets on every valid bid'
+            ? resolvedOpenSubtext
             : hasBids
-              ? 'Sold to highest studio'
-              : 'No opening bid placed'}
+              ? closedWithLeaderSubtext
+              : closedEmptySubtext}
         </span>
       </div>
     </div>

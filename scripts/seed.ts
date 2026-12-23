@@ -39,6 +39,7 @@ const LANGUAGE_QUOTAS: LanguageQuotaConfig[] = [
   { language: 'English', iso: 'en', target: 250, minVotesMain: 3000, minVotesFlop: 1500, flopShare: 0.15 },
   { language: 'Telugu', iso: 'te', target: 100, minVotesMain: 25, minVotesFlop: 15, flopShare: 0.15 },
   { language: 'Malayalam', iso: 'ml', target: 80, minVotesMain: 25, minVotesFlop: 15, flopShare: 0.15 },
+  { language: 'Kannada', iso: 'kn', target: 40, minVotesMain: 15, minVotesFlop: 12, flopShare: 0.15 },
   { language: 'Kannada', iso: 'kn', target: 40, minVotesMain: 10, minVotesFlop: 10, flopShare: 0.15 },
   { language: 'Korean', iso: 'ko', target: 30, minVotesMain: 400, minVotesFlop: 150, flopShare: 0.15 },
 ];
@@ -113,9 +114,9 @@ function getEnvOrFail(): { tmdbToken: string; omdbKey: string } {
   if (!tmdbToken || !omdbKey) {
     console.error(
       '\n[SEED ERROR] Missing API credentials in .env:\n' +
-        (!tmdbToken ? '  - TMDB_TOKEN is missing\n' : '') +
-        (!omdbKey ? '  - OMDB_KEY is missing\n' : '') +
-        'Stopping immediately. Do NOT invent placeholder ratings or images.\n',
+      (!tmdbToken ? '  - TMDB_TOKEN is missing\n' : '') +
+      (!omdbKey ? '  - OMDB_KEY is missing\n' : '') +
+      'Stopping immediately. Do NOT invent placeholder ratings or images.\n',
     );
     process.exit(1);
   }
@@ -469,18 +470,18 @@ async function fetchOmdbWithBudget(
   const entry: CachedOmdbEntry =
     res.Response === 'True' && Number.isFinite(parsedRating) && parsedRating > 0
       ? {
-          imdbRating: Math.round(parsedRating * 10) / 10,
-          imdbVotes,
-          status: 'ok',
-          fetchedAt: new Date().toISOString(),
-        }
+        imdbRating: Math.round(parsedRating * 10) / 10,
+        imdbVotes,
+        status: 'ok',
+        fetchedAt: new Date().toISOString(),
+      }
       : {
-          imdbRating: null,
-          imdbVotes,
-          status: 'missing',
-          reason: res.Error ?? res.imdbRating ?? 'N/A',
-          fetchedAt: new Date().toISOString(),
-        };
+        imdbRating: null,
+        imdbVotes,
+        status: 'missing',
+        reason: res.Error ?? res.imdbRating ?? 'N/A',
+        fetchedAt: new Date().toISOString(),
+      };
 
   cache.omdbByImdbId[imdbId] = entry;
   return { entry, hitBudget: false };
@@ -564,6 +565,7 @@ async function main() {
   const useImdbDataset = args.has('--use-imdb-dataset');
 
   const { tmdbToken, omdbKey } = getEnvOrFail();
+  await checkConnectivity(tmdbToken, omdbKey);
   if (useImdbDataset) {
     // Only check TMDB when using local IMDb dataset
     console.log('Checking TMDB connectivity...');
@@ -722,157 +724,160 @@ async function main() {
     }
   }
 
-  // Measure image size on disk vs pending downloads (w342 posters + w780 backdrops ONLY)
-  await fs.mkdir(POSTERS_W342_DIR, { recursive: true });
-  await fs.mkdir(BACKDROPS_W780_DIR, { recursive: true });
+    // Measure image size on disk vs pending downloads (w342 posters + w780 backdrops ONLY)
+    await fs.mkdir(POSTERS_W342_DIR, { recursive: true });
+    await fs.mkdir(BACKDROPS_W780_DIR, { recursive: true });
 
-  let existingBytes = 0;
-  let existingFiles = 0;
-  const pendingDownloads: { url: string; dest: string; kind: 'poster' | 'backdrop' }[] = [];
+    let existingBytes = 0;
+    let existingFiles = 0;
+    const pendingDownloads: { url: string; dest: string; kind: 'poster' | 'backdrop' }[] = [];
 
-  for (const film of selectedFilms) {
-    const fileBase = `m_${film.tmdbId}.jpg`;
-    const posterDest = path.join(POSTERS_W342_DIR, fileBase);
-    const posterSize = await fileExistsSize(posterDest);
-    if (posterSize !== null) {
-      existingBytes += posterSize;
-      existingFiles += 1;
-    } else {
-      pendingDownloads.push({
-        url: `${TMDB_IMG_BASE}/w342${film.posterPath}`,
-        dest: posterDest,
-        kind: 'poster',
-      });
-    }
-
-    if (film.backdropPath) {
-      const backdropDest = path.join(BACKDROPS_W780_DIR, fileBase);
-      const backdropSize = await fileExistsSize(backdropDest);
-      if (backdropSize !== null) {
-        existingBytes += backdropSize;
+    for (const film of selectedFilms) {
+      const fileBase = `m_${film.tmdbId}.jpg`;
+      const posterDest = path.join(POSTERS_W342_DIR, fileBase);
+      const posterSize = await fileExistsSize(posterDest);
+      if (posterSize !== null) {
+        existingBytes += posterSize;
         existingFiles += 1;
       } else {
         pendingDownloads.push({
-          url: `${TMDB_IMG_BASE}/w780${film.backdropPath}`,
-          dest: backdropDest,
-          kind: 'backdrop',
+          url: `${TMDB_IMG_BASE}/w342${film.posterPath}`,
+          dest: posterDest,
+          kind: 'poster',
         });
       }
-    }
-  }
 
-  // Measure pending download size accurately via HEAD in batches of 30
-  let pendingBytes = 0;
-  let unmeasuredCount = 0;
-  if (pendingDownloads.length > 0) {
-    console.log(`\nMeasuring total download size for ${pendingDownloads.length} images (w342 posters + w780 backdrops)...`);
-    const samplePosterSizes: number[] = [];
-    const sampleBackdropSizes: number[] = [];
-
-    for (let i = 0; i < pendingDownloads.length; i += 30) {
-      const batch = pendingDownloads.slice(i, i + 30);
-      const sizes = await Promise.all(batch.map((item) => probeContentLength(item.url)));
-      for (let j = 0; j < batch.length; j++) {
-        const size = sizes[j];
-        if (size !== null) {
-          pendingBytes += size;
-          if (batch[j].kind === 'poster') samplePosterSizes.push(size);
-          else sampleBackdropSizes.push(size);
+      if (film.backdropPath) {
+        const backdropDest = path.join(BACKDROPS_W780_DIR, fileBase);
+        const backdropSize = await fileExistsSize(backdropDest);
+        if (backdropSize !== null) {
+          existingBytes += backdropSize;
+          existingFiles += 1;
         } else {
-          unmeasuredCount += 1;
+          pendingDownloads.push({
+            url: `${TMDB_IMG_BASE}/w780${film.backdropPath}`,
+            dest: backdropDest,
+            kind: 'backdrop',
+          });
         }
       }
     }
 
-    if (unmeasuredCount > 0) {
-      const avgPoster =
-        samplePosterSizes.length > 0
-          ? samplePosterSizes.reduce((a, b) => a + b, 0) / samplePosterSizes.length
-          : 44_000;
-      const avgBackdrop =
-        sampleBackdropSizes.length > 0
-          ? sampleBackdropSizes.reduce((a, b) => a + b, 0) / sampleBackdropSizes.length
-          : 73_000;
-      pendingBytes += Math.round(unmeasuredCount * ((avgPoster + avgBackdrop) / 2));
-    }
-  }
+    // Measure pending download size accurately via HEAD in batches of 30
+    let pendingBytes = 0;
+    let unmeasuredCount = 0;
+    if (pendingDownloads.length > 0) {
+      console.log(`\nMeasuring total download size for ${pendingDownloads.length} images (w342 posters + w780 backdrops)...`);
+      const samplePosterSizes: number[] = [];
+      const sampleBackdropSizes: number[] = [];
 
-  const totalBytes = existingBytes + pendingBytes;
-  console.log('\n=== Image Size Summary (w342 posters + w780 backdrops) ===');
-  console.log(`  Already on disk : ${existingFiles} files (${(existingBytes / 1024 / 1024).toFixed(2)} MB)`);
-  console.log(`  To download     : ${pendingDownloads.length} files (${(pendingBytes / 1024 / 1024).toFixed(2)} MB)`);
-  console.log(`  Combined total  : ${existingFiles + pendingDownloads.length} files (${(totalBytes / 1024 / 1024).toFixed(2)} MB)`);
+      for (let i = 0; i < pendingDownloads.length; i += 30) {
+        const batch = pendingDownloads.slice(i, i + 30);
+        const sizes = await Promise.all(batch.map((item) => probeContentLength(item.url)));
+        for (let j = 0; j < batch.length; j++) {
+          const size = sizes[j];
+          if (size !== null) {
+            pendingBytes += size;
+            if (batch[j].kind === 'poster') samplePosterSizes.push(size);
+            else sampleBackdropSizes.push(size);
+          } else {
+            unmeasuredCount += 1;
+          }
+        }
+      }
 
-  if (!shouldDownload) {
-    console.log('\n[DRY RUN COMPLETE] Pass --download (`npm run seed:download`) to download images and write the expanded movies.json + ratings.json.');
-    return;
-  }
-
-  // Download pending images in parallel batches of 20
-  if (pendingDownloads.length > 0) {
-    console.log(`\nDownloading ${pendingDownloads.length} images...`);
-    let done = 0;
-    for (let i = 0; i < pendingDownloads.length; i += 20) {
-      const batch = pendingDownloads.slice(i, i + 20);
-      await Promise.all(batch.map((item) => downloadFile(item.url, item.dest)));
-      done += batch.length;
-      if (done % 100 === 0 || done === pendingDownloads.length) {
-        console.log(`  Downloaded ${done} / ${pendingDownloads.length}`);
+      if (unmeasuredCount > 0) {
+        const avgPoster =
+          samplePosterSizes.length > 0
+            ? samplePosterSizes.reduce((a, b) => a + b, 0) / samplePosterSizes.length
+            : 44_000;
+        const avgBackdrop =
+          sampleBackdropSizes.length > 0
+            ? sampleBackdropSizes.reduce((a, b) => a + b, 0) / sampleBackdropSizes.length
+            : 73_000;
+        pendingBytes += Math.round(unmeasuredCount * ((avgPoster + avgBackdrop) / 2));
       }
     }
-  }
 
-  // Write clean MoviePublic[] (NO ratings!) and ratings.json
-  await fs.mkdir(path.dirname(PRIVATE_RATINGS_PATH), { recursive: true });
-  const publicMovies: MoviePublic[] = [];
-  const privateRatings: Record<string, number> = {};
-  const keepPosterFiles = new Set<string>();
-  const keepBackdropFiles = new Set<string>();
+    const totalBytes = existingBytes + pendingBytes;
+    console.log('\n=== Image Size Summary (w342 posters + w780 backdrops) ===');
+    console.log(`  Already on disk : ${existingFiles} files (${(existingBytes / 1024 / 1024).toFixed(2)} MB)`);
+    console.log(`  To download     : ${pendingDownloads.length} files (${(pendingBytes / 1024 / 1024).toFixed(2)} MB)`);
+    console.log(`  Combined total  : ${existingFiles + pendingDownloads.length} files (${(totalBytes / 1024 / 1024).toFixed(2)} MB)`);
 
-  for (const film of selectedFilms) {
-    const id = `m_${film.tmdbId}`;
-    const fileBase = `${id}.jpg`;
-    const ratingVal = selectedRatings.get(film.tmdbId);
-    if (typeof ratingVal !== 'number') continue;
+    if (!shouldDownload) {
+      console.log('\n[DRY RUN COMPLETE] Pass --download (`npm run seed:download`) to download images and write the expanded movies.json + ratings.json.');
+      return;
+    }
 
-    keepPosterFiles.add(fileBase);
-    if (film.backdropPath) keepBackdropFiles.add(fileBase);
-
-    publicMovies.push({
-      id,
-      tmdbId: film.tmdbId,
-      imdbId: film.imdbId,
-      title: film.title,
-      originalTitle: film.originalTitle,
-      year: film.year,
-      language: film.language,
-      genres: film.genres,
-      director: film.director,
-      basePrice: computeHypeBasePrice(film.popularity, film.voteCount, film.language),
-      poster: `/posters/w342/${fileBase}`,
-      backdrop: film.backdropPath ? `/backdrops/w780/${fileBase}` : null,
-    });
-    privateRatings[id] = ratingVal;
-  }
-
-  // Remove orphaned images for films excluded by vote cutoff
-  for (const [dir, keepSet] of [
-    [POSTERS_W342_DIR, keepPosterFiles],
-    [BACKDROPS_W780_DIR, keepBackdropFiles],
-  ] as const) {
-    const existing = await fs.readdir(dir);
-    for (const file of existing) {
-      if (!keepSet.has(file)) {
-        await fs.unlink(path.join(dir, file));
+    // Download pending images in parallel batches of 20
+    if (pendingDownloads.length > 0) {
+      console.log(`\nDownloading ${pendingDownloads.length} images...`);
+      let done = 0;
+      for (let i = 0; i < pendingDownloads.length; i += 20) {
+        const batch = pendingDownloads.slice(i, i + 20);
+        await Promise.all(batch.map((item) => downloadFile(item.url, item.dest)));
+        done += batch.length;
+        if (done % 100 === 0 || done === pendingDownloads.length) {
+          console.log(`  Downloaded ${done} / ${pendingDownloads.length}`);
+        }
       }
     }
+
+    // Write clean MoviePublic[] (NO ratings!) and ratings.json
+    await fs.mkdir(path.dirname(PRIVATE_RATINGS_PATH), { recursive: true });
+    const publicMovies: MoviePublic[] = [];
+    const privateRatings: Record<string, number> = {};
+    const keepPosterFiles = new Set<string>();
+    const keepBackdropFiles = new Set<string>();
+
+    for (const film of selectedFilms) {
+      const id = `m_${film.tmdbId}`;
+      const fileBase = `${id}.jpg`;
+      const omdbRating = cache.omdbByImdbId[film.imdbId]?.imdbRating;
+      if (typeof omdbRating !== 'number') continue;
+      const ratingVal = selectedRatings.get(film.tmdbId);
+      if (typeof ratingVal !== 'number') continue;
+
+      keepPosterFiles.add(fileBase);
+      if (film.backdropPath) keepBackdropFiles.add(fileBase);
+
+      publicMovies.push({
+        id,
+        tmdbId: film.tmdbId,
+        imdbId: film.imdbId,
+        title: film.title,
+        originalTitle: film.originalTitle,
+        year: film.year,
+        language: film.language,
+        genres: film.genres,
+        director: film.director,
+        basePrice: computeHypeBasePrice(film.popularity, film.voteCount, film.language),
+        poster: `/posters/w342/${fileBase}`,
+        backdrop: film.backdropPath ? `/backdrops/w780/${fileBase}` : null,
+      });
+      privateRatings[id] = omdbRating;
+      privateRatings[id] = ratingVal;
+    }
+
+    // Remove orphaned images for films excluded by vote cutoff
+    for (const [dir, keepSet] of [
+      [POSTERS_W342_DIR, keepPosterFiles],
+      [BACKDROPS_W780_DIR, keepBackdropFiles],
+    ] as const) {
+      const existing = await fs.readdir(dir);
+      for (const file of existing) {
+        if (!keepSet.has(file)) {
+          await fs.unlink(path.join(dir, file));
+        }
+      }
+    }
+
+    await fs.writeFile(PUBLIC_MOVIES_PATH, JSON.stringify(publicMovies, null, 2), 'utf8');
+    await fs.writeFile(PRIVATE_RATINGS_PATH, JSON.stringify(privateRatings, null, 2), 'utf8');
+
+    console.log(`\nSaved ${publicMovies.length} films to public/movies.json`);
+    console.log(`Saved ${Object.keys(privateRatings).length} ratings privately to netlify/functions/ratings.json`);
   }
 
-  await fs.writeFile(PUBLIC_MOVIES_PATH, JSON.stringify(publicMovies, null, 2), 'utf8');
-  await fs.writeFile(PRIVATE_RATINGS_PATH, JSON.stringify(privateRatings, null, 2), 'utf8');
-
-  console.log(`\nSaved ${publicMovies.length} films to public/movies.json`);
-  console.log(`Saved ${Object.keys(privateRatings).length} ratings privately to netlify/functions/ratings.json`);
-}
-
-main();
+  main();

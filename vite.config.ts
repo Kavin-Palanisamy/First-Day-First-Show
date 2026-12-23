@@ -27,14 +27,15 @@ function jsonFallbackGuardPlugin(): Plugin {
           return;
         }
 
-        if (urlPath === '/movies.json') {
-          const moviesFile = path.resolve(process.cwd(), 'public', 'movies.json');
-          if (!fs.existsSync(moviesFile)) {
+        if (urlPath === '/heroines.json') {
+          const dataFile = path.resolve(process.cwd(), 'public', 'heroines.json');
+          if (!fs.existsSync(dataFile)) {
             res.statusCode = 404;
             res.setHeader('Content-Type', 'application/json; charset=utf-8');
             res.end(
               JSON.stringify({
-                error: 'public/movies.json does not exist yet. Run `npm run seed` first.',
+                error:
+                  'public/heroines.json does not exist yet. Generate a verified heroine shortlist first (see reports/heroine-shortlist.md).',
               }),
             );
             return;

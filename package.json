@@ -9,26 +9,40 @@
     "preview": "vite preview",
     "test": "vitest run",
     "test:watch": "vitest",
+    "test:emulator": "firebase emulators:exec --only database \"npx tsx scripts/test-emulator-security.ts\"",
     "seed": "tsx scripts/seed.ts",
     "seed:download": "tsx scripts/seed.ts --download",
     "seed:imdb": "tsx scripts/seed.ts --use-imdb-dataset --download",
+    "heroines:shortlist": "tsx scripts/seedHeroines.ts",
+    "heroines:shortlist:offline": "tsx scripts/seedHeroines.ts --offline",
+    "heroines:profiles": "tsx scripts/buildHeroineProfiles.ts",
+    "heroines:export": "tsx scripts/buildHeroineProfiles.ts --from-cache",
+    "heroines:review": "tsx scripts/exportCandidatesReview.ts",
+    "heroines:ratings": "tsx scripts/buildHeroineRatings.ts",
+    "heroines:candidates": "tsx scripts/findReplacementCandidates.ts",
     "verify:leaks": "tsx scripts/verify-no-leaks.ts"
   },
   "dependencies": {
+    "firebase": "^13.5.1",
     "framer-motion": "^12.4.7",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   },
   "devDependencies": {
+    "@firebase/rules-unit-testing": "^6.0.0",
+    "@netlify/functions": "^7.1.1",
     "@tailwindcss/vite": "^4.0.9",
     "@types/node": "^26.6.12",
     "@types/react": "^19.0.10",
     "@types/react-dom": "^19.0.4",
     "@vitejs/plugin-react": "^4.3.4",
     "dotenv": "^16.4.7",
+    "firebase-admin": "^14.7.0",
+    "firebase-tools": "^13.35.1",
     "tailwindcss": "^4.0.9",
     "tsx": "^4.19.3",
     "typescript": "^5.7.3",
+    "undici": "^8.14.1",
     "vitest": "^3.0.7"
   }
 }

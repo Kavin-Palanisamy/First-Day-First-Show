@@ -14,6 +14,7 @@ interface TicketStubProps {
   disabledReason?: string | null;
   nextBidAmount?: number;
   interactive?: boolean;
+  actionVerb?: 'BID' | 'SIGN';
   onBid?: () => void;
 }
 
@@ -25,6 +26,7 @@ export function TicketStub({
   disabledReason = null,
   nextBidAmount,
   interactive = false,
+  actionVerb = 'BID',
   onBid,
 }: TicketStubProps) {
   const filledCount = studio.movieIds.length;
@@ -55,7 +57,7 @@ export function TicketStub({
           </span>
         ) : interactive && canBid && nextBidAmount !== undefined ? (
           <span className="px-1.5 py-0.5 text-[10px] font-extrabold tracking-wider uppercase bg-[#FFB000] text-[#17121E] rounded-[2px] tabular-money">
-            BID ₹{formatCrores(nextBidAmount)}
+            {actionVerb} ₹{formatCrores(nextBidAmount)}
           </span>
         ) : (
           <span className="text-[10px] font-semibold uppercase tracking-wider text-[#A79FB5]">
@@ -139,7 +141,7 @@ export function TicketStub({
         className={`text-left focus:outline-none focus-visible:ring-2 focus-visible:ring-[#FFB000] rounded-[3px] ${
           canBid ? 'cursor-pointer' : 'cursor-not-allowed opacity-90'
         }`}
-        aria-label={`Bid for ${studio.name}${canBid ? `, ₹${nextBidAmount} Cr` : `, ${disabledReason ?? 'unavailable'}`}`}
+        aria-label={`${actionVerb} for ${studio.name}${canBid ? `, ₹${nextBidAmount} Cr` : `, ${disabledReason ?? 'unavailable'}`}`}
       >
         {content}
       </motion.button>

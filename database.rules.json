@@ -1,0 +1,64 @@
+{
+  "rules": {
+    "rooms": {
+      "$roomCode": {
+        ".read": "auth != null && data.child('players').child(auth.uid).exists()",
+        ".write": false,
+        "players": {
+          "$uid": {
+            "online": {
+              ".write": "auth != null && auth.uid === $uid && data.parent().exists() && newData.isBoolean()"
+            },
+            "lastSeen": {
+              ".write": "auth != null && auth.uid === $uid && data.parent().exists() && newData.isNumber()"
+            }
+          }
+        },
+        "liveBid": {
+          ".write": "auth != null && data.exists() && newData.exists() && root.child('rooms/' + $roomCode + '/players/' + auth.uid).exists() && root.child('rooms/' + $roomCode + '/metadata/unitVersion').val() === 2 && root.child('rooms/' + $roomCode + '/metadata/status').val() === 'active' && data.child('status').val() === 'open' && newData.child('status').val() === 'open' && root.child('rooms/' + $roomCode + '/players/' + auth.uid + '/locked').val() !== true && root.child('rooms/' + $roomCode + '/players/' + auth.uid + '/signedCount').val() < 20 && data.child('highestBidderUid').val() !== auth.uid && !data.child('passes').child(auth.uid).exists() && now < (data.child('lastBidAt').val() > 0 && data.child('lastBidAt').val() + (root.child('rooms/' + $roomCode + '/metadata/lotDurationMs').exists() ? root.child('rooms/' + $roomCode + '/metadata/lotDurationMs').val() : 10000) > data.child('initialEndsAt').val() ? data.child('lastBidAt').val() + (root.child('rooms/' + $roomCode + '/metadata/lotDurationMs').exists() ? root.child('rooms/' + $roomCode + '/metadata/lotDurationMs').val() : 10000) : data.child('initialEndsAt').val()) && newData.child('bidCount').val() === data.child('bidCount').val() + 1 && newData.child('highestBidderUid').val() === auth.uid && newData.child('highestBidderStudioName').val() === root.child('rooms/' + $roomCode + '/players/' + auth.uid + '/studioName').val() && newData.child('lastBidAt').val() === now && newData.child('currentPriceQuarterCr').val() === (data.child('highestBidderUid').val() === '' ? data.child('basePriceQuarterCr').val() : data.child('currentPriceQuarterCr').val() + (data.child('currentPriceQuarterCr').val() < 8 ? 1 : 2)) && root.child('rooms/' + $roomCode + '/players/' + auth.uid + '/purseQuarterCr').val() >= newData.child('currentPriceQuarterCr').val() + (root.child('rooms/' + $roomCode + '/players/' + auth.uid + '/signedCount').val() < 14 ? data.child('minReserveByNeedQuarterCr').child('' + (14 - root.child('rooms/' + $roomCode + '/players/' + auth.uid + '/signedCount').val())).val() : 0)",
+          ".validate": "newData.hasChildren(['lotIndex', 'heroineId', 'set', 'status', 'basePriceQuarterCr', 'currentPriceQuarterCr', 'highestBidderUid', 'highestBidderStudioName', 'bidCount', 'initialEndsAt', 'lastBidAt', 'minReserveByNeedQuarterCr']) && newData.child('lotIndex').val() === data.child('lotIndex').val() && newData.child('heroineId').val() === data.child('heroineId').val() && newData.child('set').val() === data.child('set').val() && newData.child('status').val() === data.child('status').val() && newData.child('basePriceQuarterCr').val() === data.child('basePriceQuarterCr').val() && newData.child('basePriceQuarterCr').val() === 4 && newData.child('initialEndsAt').val() === data.child('initialEndsAt').val() && (newData.child('bidCount').val() === data.child('bidCount').val() + 1 || (newData.child('bidCount').val() === data.child('bidCount').val() && newData.child('currentPriceQuarterCr').val() === data.child('currentPriceQuarterCr').val() && newData.child('highestBidderUid').val() === data.child('highestBidderUid').val() && newData.child('highestBidderStudioName').val() === data.child('highestBidderStudioName').val() && newData.child('lastBidAt').val() === data.child('lastBidAt').val())) && (!root.child('rooms/' + $roomCode + '/metadata/slotUids/0').exists() || !data.child('passes').child(root.child('rooms/' + $roomCode + '/metadata/slotUids/0').val()).exists() || newData.child('passes').child(root.child('rooms/' + $roomCode + '/metadata/slotUids/0').val()).val() === true) && (!root.child('rooms/' + $roomCode + '/metadata/slotUids/1').exists() || !data.child('passes').child(root.child('rooms/' + $roomCode + '/metadata/slotUids/1').val()).exists() || newData.child('passes').child(root.child('rooms/' + $roomCode + '/metadata/slotUids/1').val()).val() === true) && (!root.child('rooms/' + $roomCode + '/metadata/slotUids/2').exists() || !data.child('passes').child(root.child('rooms/' + $roomCode + '/metadata/slotUids/2').val()).exists() || newData.child('passes').child(root.child('rooms/' + $roomCode + '/metadata/slotUids/2').val()).val() === true) && (!root.child('rooms/' + $roomCode + '/metadata/slotUids/3').exists() || !data.child('passes').child(root.child('rooms/' + $roomCode + '/metadata/slotUids/3').val()).exists() || newData.child('passes').child(root.child('rooms/' + $roomCode + '/metadata/slotUids/3').val()).val() === true) && (!root.child('rooms/' + $roomCode + '/metadata/slotUids/4').exists() || !data.child('passes').child(root.child('rooms/' + $roomCode + '/metadata/slotUids/4').val()).exists() || newData.child('passes').child(root.child('rooms/' + $roomCode + '/metadata/slotUids/4').val()).val() === true)",
+          "lotIndex": { ".validate": "newData.isNumber()" },
+          "heroineId": { ".validate": "newData.isString()" },
+          "set": { ".validate": "newData.isString()" },
+          "status": { ".validate": "newData.val() === 'open'" },
+          "basePriceQuarterCr": { ".validate": "newData.isNumber() && newData.val() === 4" },
+          "currentPriceQuarterCr": { ".validate": "newData.isNumber()" },
+          "highestBidderUid": { ".validate": "newData.isString()" },
+          "highestBidderStudioName": { ".validate": "newData.isString()" },
+          "bidCount": { ".validate": "newData.isNumber()" },
+          "initialEndsAt": { ".validate": "newData.isNumber()" },
+          "lastBidAt": { ".validate": "newData.isNumber()" },
+          "minReserveByNeedQuarterCr": {
+            ".validate": "newData.hasChildren(['0','1','2','3','4','5','6','7','8','9','10','11','12','13','14'])",
+            "$need": {
+              ".validate": "data.exists() && newData.isNumber() && newData.val() === data.val()"
+            }
+          },
+          "passes": {
+            "$uid": {
+              ".write": "auth != null && auth.uid === $uid && !data.exists() && newData.exists() && newData.val() === true && root.child('rooms/' + $roomCode + '/players/' + auth.uid).exists() && root.child('rooms/' + $roomCode + '/metadata/status').val() === 'active' && root.child('rooms/' + $roomCode + '/liveBid/status').val() === 'open' && root.child('rooms/' + $roomCode + '/players/' + auth.uid + '/locked').val() !== true && root.child('rooms/' + $roomCode + '/players/' + auth.uid + '/signedCount').val() < 20 && root.child('rooms/' + $roomCode + '/liveBid/highestBidderUid').val() !== auth.uid && now < (root.child('rooms/' + $roomCode + '/liveBid/lastBidAt').val() > 0 && root.child('rooms/' + $roomCode + '/liveBid/lastBidAt').val() + (root.child('rooms/' + $roomCode + '/metadata/lotDurationMs').exists() ? root.child('rooms/' + $roomCode + '/metadata/lotDurationMs').val() : 10000) > root.child('rooms/' + $roomCode + '/liveBid/initialEndsAt').val() ? root.child('rooms/' + $roomCode + '/liveBid/lastBidAt').val() + (root.child('rooms/' + $roomCode + '/metadata/lotDurationMs').exists() ? root.child('rooms/' + $roomCode + '/metadata/lotDurationMs').val() : 10000) : root.child('rooms/' + $roomCode + '/liveBid/initialEndsAt').val())",
+              ".validate": "newData.val() === true && root.child('rooms/' + $roomCode + '/players/' + $uid).exists() && (data.exists() || $uid === auth.uid)"
+            }
+          },
+          "$other": {
+            ".validate": false
+          }
+        },
+        "chat": {
+          ".read": "auth != null && root.child('rooms/' + $roomCode + '/players/' + auth.uid).exists()",
+          "$messageId": {
+            ".write": "auth != null && !data.exists() && newData.exists() && root.child('rooms/' + $roomCode + '/players/' + auth.uid).exists() && newData.hasChildren(['uid', 'studioName', 'playerName', 'text', 'at']) && newData.child('uid').val() === auth.uid && newData.child('studioName').val() === root.child('rooms/' + $roomCode + '/players/' + auth.uid + '/studioName').val() && newData.child('playerName').val() === root.child('rooms/' + $roomCode + '/players/' + auth.uid + '/playerName').val() && newData.child('text').isString() && newData.child('text').val().length >= 1 && newData.child('text').val().length <= 500 && newData.child('at').val() === now",
+            "uid": { ".validate": "newData.isString()" },
+            "studioName": { ".validate": "newData.isString()" },
+            "playerName": { ".validate": "newData.isString()" },
+            "text": { ".validate": "newData.isString()" },
+            "at": { ".validate": "newData.isNumber()" },
+            "$other": {
+              ".validate": false
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -5,8 +5,10 @@
 
 # Generated secret ratings, downloaded images & seed cache (never committed)
 netlify/functions/ratings.json
+netlify/functions/heroine-ratings.json
 public/posters/
 public/backdrops/
+public/heroine-profiles/
 .seed-cache/
 
 # Dependencies & build output
@@ -15,3 +17,5 @@ dist/
 .netlify/
 *.local
 *.tsbuildinfo
+firebase-debug.log
+database-debug.log

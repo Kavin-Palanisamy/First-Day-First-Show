@@ -4,7 +4,19 @@ import path from 'node:path';
 
 const ROOT = process.cwd();
 const MOVIES_PATH = path.join(ROOT, 'public', 'movies.json');
+const HEROINES_PATH = path.join(ROOT, 'public', 'heroines.json');
 const DIST_DIR = path.join(ROOT, 'dist');
+
+const FORBIDDEN_PUBLIC_KEYS = [
+  'rating',
+  'imdbRating',
+  'ratings',
+  'vote_average',
+  'careerScore',
+  'bestFilmRating',
+  'bestFilmTitle',
+  'bestFilmYear',
+];
 
 async function exists(target: string): Promise<boolean> {
   try {
@@ -29,31 +41,43 @@ async function scanDirForLeaks(dir: string, forbiddenLiterals: string[]): Promis
           findings.push(`Forbidden string leaked in ${path.relative(ROOT, full)}`);
         }
       }
-      if (/imdbRating/i.test(content)) {
-        findings.push(`"imdbRating" identifier found in ${path.relative(ROOT, full)}`);
+      if (/imdbRating|careerScore|bestFilmRating/i.test(content)) {
+        findings.push(`Hidden rating/score identifier found in ${path.relative(ROOT, full)}`);
       }
     }
   }
   return findings;
 }
 
-async function main() {
+async function checkPublicJsonForLeaks(filePath: string, label: string): Promise<string[]> {
   const issues: string[] = [];
-
-  if (await exists(MOVIES_PATH)) {
-    const raw = await fs.readFile(MOVIES_PATH, 'utf8');
-    const parsed = JSON.parse(raw) as Record<string, unknown>[];
-    for (const movie of parsed) {
-      if (
-        'rating' in movie ||
-        'imdbRating' in movie ||
-        'ratings' in movie ||
-        'vote_average' in movie
-      ) {
-        issues.push(`Rating key present in public/movies.json for ${String(movie.id ?? movie.title)}`);
+  if (!(await exists(filePath))) return issues;
+  const raw = await fs.readFile(filePath, 'utf8');
+  const parsed = JSON.parse(raw) as Record<string, unknown>[];
+  for (const item of parsed) {
+    for (const key of FORBIDDEN_PUBLIC_KEYS) {
+      if (key in item) {
+        issues.push(`Forbidden key "${key}" present in ${label} for ${String(item.id ?? item.name ?? item.title)}`);
+      }
+    }
+    if (Array.isArray(item.knownFor)) {
+      for (const credit of item.knownFor as Record<string, unknown>[]) {
+        for (const key of FORBIDDEN_PUBLIC_KEYS) {
+          if (key in credit) {
+            issues.push(`Forbidden key "${key}" in knownFor for ${String(item.id ?? item.name)} in ${label}`);
+          }
+        }
       }
     }
   }
+  return issues;
+}
+
+async function main() {
+  const issues: string[] = [];
+
+  issues.push(...(await checkPublicJsonForLeaks(MOVIES_PATH, 'public/movies.json')));
+  issues.push(...(await checkPublicJsonForLeaks(HEROINES_PATH, 'public/heroines.json')));
 
   if (await exists(path.join(ROOT, 'public', 'ratings.json'))) {
     issues.push('public/ratings.json must NEVER exist in public/');
@@ -76,7 +100,7 @@ async function main() {
     process.exit(1);
   }
 
-  console.log('[LEAK CHECK PASSED] No API keys or IMDb ratings in public/ or dist/.');
+  console.log('[LEAK CHECK PASSED] No API keys, IMDb ratings, or Career Scores in public/ or dist/.');
 }
 
 main();
