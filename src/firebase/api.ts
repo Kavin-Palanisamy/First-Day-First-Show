@@ -1,3 +1,4 @@
+import type { AuctionSet } from '../engine/heroineTypes';
 import type { LeaderboardEntry, RoomMetadata, RoomPlayer } from '../engine/multiplayerTypes';
 import { ensureAnonymousUser } from './client';
 
@@ -231,6 +232,38 @@ export const multiplayerApi = {
 
   resumeAuction: (roomCode: string) =>
     callAuthedFunction<{ roomCode: string; status: string }>('resume-auction', 'POST', { roomCode }),
+
+  updateTimer: (roomCode: string, lotDurationSeconds: number) =>
+    callAuthedFunction<{
+      roomCode: string;
+      lotDurationMs: number;
+      lotDurationSeconds: number;
+    }>('update-timer', 'POST', { roomCode, lotDurationSeconds }),
+
+  skipHeroine: (roomCode: string, lotIndex?: number) =>
+    callAuthedFunction<{
+      roomCode: string;
+      skippedHeroineId: string;
+      skippedLotIndex: number;
+      voidedBidCount: number;
+      voidedStudioName: string | null;
+      exhausted: boolean;
+      nextLotIndex: number;
+      nextHeroineId?: string;
+      alreadySkipped: boolean;
+    }>('skip-heroine', 'POST', { roomCode, lotIndex }),
+
+  skipSet: (roomCode: string, set?: AuctionSet) =>
+    callAuthedFunction<{
+      roomCode: string;
+      skippedSet: AuctionSet;
+      skippedCount: number;
+      skippedHeroineIds: string[];
+      voidedBidCount: number;
+      exhausted: boolean;
+      nextLotIndex: number;
+      nextHeroineId?: string;
+    }>('skip-set', 'POST', { roomCode, set }),
 
   finishAuction: (roomCode: string) =>
     callAuthedFunction<{ roomCode: string; status: string; leaderboardCount: number }>(

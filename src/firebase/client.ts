@@ -1,6 +1,7 @@
 import { initializeApp, type FirebaseApp } from 'firebase/app';
 import { getAuth, signInAnonymously, type Auth, type User } from 'firebase/auth';
 import { getDatabase, onValue, ref, type Database } from 'firebase/database';
+import { isValidFirebaseDatabaseUrl, normalizeFirebaseDatabaseUrl } from './databaseUrl';
 
 const firebaseConfig = {
   apiKey: import.meta.env.VITE_FIREBASE_API_KEY,
@@ -14,7 +15,7 @@ export function isFirebaseConfigured(): boolean {
   return Boolean(
     firebaseConfig.apiKey &&
       firebaseConfig.authDomain &&
-      firebaseConfig.databaseURL &&
+      isValidFirebaseDatabaseUrl(firebaseConfig.databaseURL) &&
       firebaseConfig.projectId &&
       firebaseConfig.appId,
   );
@@ -27,13 +28,20 @@ let dbInstance: Database | null = null;
 export function getFirebaseClient(): { app: FirebaseApp; auth: Auth; db: Database } {
   if (!isFirebaseConfigured()) {
     throw new Error(
-      'Firebase client config is missing. Fill VITE_FIREBASE_* values in .env (see FIREBASE_SETUP.md).',
+      'Firebase client config is missing or invalid. Check VITE_FIREBASE_* values (including VITE_FIREBASE_DATABASE_URL).',
     );
   }
   if (!appInstance) {
-    appInstance = initializeApp(firebaseConfig);
+    const databaseURL = normalizeFirebaseDatabaseUrl(
+      firebaseConfig.databaseURL,
+      'VITE_FIREBASE_DATABASE_URL',
+    );
+    appInstance = initializeApp({
+      ...firebaseConfig,
+      databaseURL,
+    });
     authInstance = getAuth(appInstance);
-    dbInstance = getDatabase(appInstance);
+    dbInstance = getDatabase(appInstance, databaseURL);
   }
   return {
     app: appInstance,

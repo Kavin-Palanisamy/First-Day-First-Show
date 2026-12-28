@@ -10,7 +10,9 @@ import {
   MULTIPLAYER_LOT_DURATION_MS,
   canStartAuction,
   crToHalfCr,
+  getLiveBidCore,
   isQuarterCrRoom,
+  shuffleHeroinesBySet,
 } from '../../src/engine/multiplayerRules';
 import {
   HttpError,
@@ -39,45 +41,48 @@ export const handler: Handler = async (event) => {
     const privateScores = loadPrivateCareerScoresServer({ throwIfMissing: true });
     // Separate auction eligibility from public catalogue visibility:
     // Only heroines with verified private Career Scores may enter an auction.
-    const catalog = Array.from(byId.values()).filter((heroine) =>
+    const eligibleCatalog = Array.from(byId.values()).filter((heroine) =>
       Boolean(privateScores[heroine.id]),
     );
-    if (catalog.length === 0) {
+    if (eligibleCatalog.length === 0) {
       throw new HttpError(500, 'No auction-eligible heroines with verified Career Scores.');
     }
 
-    const first = catalog[0];
-    const lotOrder = catalog.map((heroine) => heroine.id);
+    // Server-side Fisher-Yates shuffle independently inside each of the five sets
+    const { orderedHeroines, lotOrder, shuffleSeed } = shuffleHeroinesBySet(eligibleCatalog);
+    const first = orderedHeroines[0];
 
     const { db } = getFirebaseAdmin();
     const { committedRoom, serverNow } = await runRoomTransaction(
       db.ref(`rooms/${roomCode}`),
       (current, now) => {
-        const check = canStartAuction(current.metadata, current.players ?? {}, uid);
+        const check = canStartAuction(
+          current.metadata,
+          current.players ?? {},
+          uid,
+          eligibleCatalog.length,
+        );
         if (!check.allowed) {
           const isAuthErr = check.reason?.toLowerCase().includes('host') ?? false;
           return { abortReason: check.reason ?? 'Could not start auction.', statusCode: isAuthErr ? 403 : 409 };
         }
 
-        // Record immutable 0..4 slot UID map & integer signedCount for RTDB Security Rules
-        const sortedPlayers = Object.values(current.players).sort((a, b) => a.joinOrder - b.joinOrder);
-        const slotUids: Record<string, string> = {};
-        sortedPlayers.forEach((p, idx) => {
-          slotUids[String(idx)] = p.uid;
+        for (const p of Object.values(current.players)) {
           p.signedCount = p.signedIds?.length ?? 0;
-        });
+        }
 
         const isV2 = isQuarterCrRoom(current.metadata);
         const lotDurationMs = current.metadata.lotDurationMs ?? MULTIPLAYER_LOT_DURATION_MS;
         current.metadata.status = 'active';
         current.metadata.startedAt = now;
-        current.metadata.slotUids = slotUids;
 
         const progress = {
           lotOrder,
+          shuffleSeed,
           currentIndex: 0,
           processedCount: 0,
           passedHeroineIds: [] as string[],
+          skippedHeroineIds: [] as string[],
           reopenedPhase: false,
         };
 
@@ -164,7 +169,10 @@ export const handler: Handler = async (event) => {
       success: true,
       roomCode,
       status: committedRoom.metadata.status,
-      endsAt: committedRoom.liveBid?.initialEndsAt ?? committedRoom.auction?.currentLot?.endsAt,
+      shuffleSeed,
+      endsAt:
+        getLiveBidCore(committedRoom.liveBid)?.initialEndsAt ??
+        committedRoom.auction?.currentLot?.endsAt,
       serverNow,
     });
   } catch (err) {

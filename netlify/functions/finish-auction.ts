@@ -8,6 +8,7 @@ import {
   getFirebaseAdmin,
   handleFunctionError,
   jsonResponse,
+  loadHeroineMapsServer,
   loadPrivateCareerScoresServer,
   normalizeRoomCode,
   parseJsonBody,
@@ -35,6 +36,7 @@ export const handler: Handler = async (event) => {
         for (const id of p.signedIds ?? []) signedIdSet.add(id);
       }
     }
+    const { byId } = loadHeroineMapsServer();
     const privateScores = loadPrivateCareerScoresServer({
       throwIfMissing: true,
       requiredHeroineIds: Array.from(signedIdSet),
@@ -53,6 +55,8 @@ export const handler: Handler = async (event) => {
         current.players,
         privateScores,
         current.metadata.unitVersion,
+        current.auction?.completedLots,
+        byId,
       );
       current.metadata.status = 'finished';
       current.metadata.finishedAt = now;

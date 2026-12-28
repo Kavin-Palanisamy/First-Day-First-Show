@@ -1,5 +1,6 @@
 import type { Handler } from '@netlify/functions';
 import { appendActivityEvent } from '../../src/engine/lotTransitions';
+import { getLiveBidCore } from '../../src/engine/multiplayerRules';
 import {
   getFirebaseAdmin,
   handleFunctionError,
@@ -32,9 +33,10 @@ export const handler: Handler = async (event) => {
       current.metadata.status = 'active';
       delete current.metadata.pausedAt;
       delete current.metadata.remainingMsOnPause;
-      if (current.liveBid && current.liveBid.status === 'open') {
-        current.liveBid.initialEndsAt = now + Math.max(1000, remaining);
-        current.liveBid.lastBidAt = 0;
+      const liveCore = getLiveBidCore(current.liveBid);
+      if (liveCore && liveCore.status === 'open') {
+        liveCore.initialEndsAt = now + Math.max(1000, remaining);
+        liveCore.lastBidAt = 0;
       }
       if (current.auction?.currentLot?.status === 'open') {
         current.auction.currentLot.endsAt = now + Math.max(1000, remaining);

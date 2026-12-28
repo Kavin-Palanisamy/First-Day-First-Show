@@ -2,7 +2,6 @@ import type { Handler } from '@netlify/functions';
 import { appendActivityEvent } from '../../src/engine/lotTransitions';
 import {
   MULTIPLAYER_CURRENT_UNIT_VERSION,
-  MULTIPLAYER_MAX_PLAYERS,
   MULTIPLAYER_MAX_SIGNINGS,
   MULTIPLAYER_MIN_SIGNINGS,
   MULTIPLAYER_STARTING_PURSE_CR,
@@ -34,7 +33,12 @@ export const handler: Handler = async (event) => {
     }>(event);
     const playerName = (body.playerName ?? '').trim().slice(0, 32);
     const studioName = (body.studioName ?? '').trim().slice(0, 36);
-    const lotDurationMs = normalizeLotDurationMs(body.lotDurationSeconds);
+    let lotDurationMs: number;
+    try {
+      lotDurationMs = normalizeLotDurationMs(body.lotDurationSeconds, true);
+    } catch (err) {
+      throw new HttpError(400, err instanceof Error ? err.message : 'Invalid timer duration.');
+    }
 
     if (!playerName || !studioName) {
       throw new HttpError(400, 'Player name and studio name are required.');
@@ -60,7 +64,7 @@ export const handler: Handler = async (event) => {
       hostUid: uid,
       status: 'waiting',
       unitVersion: MULTIPLAYER_CURRENT_UNIT_VERSION,
-      maxPlayers: MULTIPLAYER_MAX_PLAYERS,
+      maxPlayers: null,
       startingPurse: MULTIPLAYER_STARTING_PURSE_CR,
       minimumHeroines: MULTIPLAYER_MIN_SIGNINGS,
       maximumHeroines: MULTIPLAYER_MAX_SIGNINGS,

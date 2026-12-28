@@ -6,6 +6,7 @@ import { getAuth } from 'firebase-admin/auth';
 import { getDatabase } from 'firebase-admin/database';
 import type { HeroinePublic } from '../../../src/engine/heroineTypes';
 import type { RoomState } from '../../../src/engine/multiplayerTypes';
+import { normalizeFirebaseDatabaseUrl } from '../../../src/firebase/databaseUrl';
 
 let initialized = false;
 
@@ -14,14 +15,19 @@ export function getFirebaseAdmin() {
     const projectId = process.env.FIREBASE_PROJECT_ID;
     const clientEmail = process.env.FIREBASE_CLIENT_EMAIL;
     const rawPrivateKey = process.env.FIREBASE_PRIVATE_KEY;
-    const databaseURL = process.env.FIREBASE_DATABASE_URL || process.env.VITE_FIREBASE_DATABASE_URL;
+    const rawDatabaseUrl = process.env.FIREBASE_DATABASE_URL || process.env.VITE_FIREBASE_DATABASE_URL;
 
-    if (!projectId || !clientEmail || !rawPrivateKey || !databaseURL) {
+    if (!projectId || !clientEmail || !rawPrivateKey || !rawDatabaseUrl) {
       throw new HttpError(
         500,
         'Firebase Admin credentials missing. Set FIREBASE_PROJECT_ID, FIREBASE_CLIENT_EMAIL, FIREBASE_PRIVATE_KEY, and FIREBASE_DATABASE_URL in environment variables.',
       );
     }
+
+    const normalizedAdminDbUrl = normalizeFirebaseDatabaseUrl(
+      rawDatabaseUrl,
+      'FIREBASE_DATABASE_URL',
+    );
 
     initializeApp({
       credential: cert({
@@ -29,13 +35,13 @@ export function getFirebaseAdmin() {
         clientEmail,
         privateKey: rawPrivateKey.replace(/\\n/g, '\n'),
       }),
-      databaseURL,
+      databaseURL: normalizedAdminDbUrl,
     });
     initialized = true;
   }
 
   return {
-    db: getDatabase(),
+    db: getDatabase(getApps()[0]),
     auth: getAuth(),
   };
 }

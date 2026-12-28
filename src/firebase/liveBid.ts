@@ -9,14 +9,16 @@ import {
   MULTIPLAYER_MAX_SIGNINGS,
   formatHalfCr,
   formatQuarterCr,
+  getLiveBidCore,
   getLiveBidDeadlineMs,
+  getLiveBidPasses,
   getLotCurrentPriceQuarterCr,
   getNextBidHalfCr,
   getNextBidQuarterCr,
   getPlayerPurseQuarterCr,
   isQuarterCrRoom,
 } from '../engine/multiplayerRules';
-import type { LiveBidState, RoomMetadata, RoomPlayer } from '../engine/multiplayerTypes';
+import type { LiveBidCoreState, LiveBidState, RoomMetadata, RoomPlayer } from '../engine/multiplayerTypes';
 import { ensureAnonymousUser, getFirebaseClient } from './client';
 
 export interface DirectBidTimings {
@@ -128,11 +130,13 @@ export class LiveBidError extends Error {
 }
 
 /**
- * Direct Firebase RTDB transaction for `rooms/{roomCode}/liveBid`.
- * Eliminates the Netlify Function HTTP round-trip on every bid.
+ * Direct Firebase RTDB transaction for `rooms/{roomCode}/liveBid/bidState`.
+ * Operates exclusively on `bidState` so bids never erase or overwrite independent
+ * `rooms/{roomCode}/liveBid/passes/{uid}` records and works for any player count.
  *
  * Concurrency & price-safety:
- * - Captures `expectedAmountHalfCr` and `expectedBidCount` at the moment the user clicks SIGN.
+ * - Captures `expectedAmountQuarterCr` / `expectedAmountHalfCr` and `expectedBidCount`
+ *   at the moment the user clicks SIGN.
  * - If another player modifies the price or bidCount before this transaction commits,
  *   cleanly aborts with `PRICE_CHANGED` instead of silently increasing the player's bid!
  */
@@ -145,6 +149,7 @@ export async function placeDirectBid(params: {
   expectedAmountHalfCr?: number;
   expectedBidCount: number;
   serverTimeOffsetMs: number;
+  passes?: Record<string, true>;
   dbOverride?: Database;
   uidOverride?: string;
 }): Promise<DirectBidResult> {
@@ -158,6 +163,7 @@ export async function placeDirectBid(params: {
     expectedAmountHalfCr,
     expectedBidCount,
     serverTimeOffsetMs,
+    passes,
     dbOverride,
     uidOverride,
   } = params;
@@ -172,8 +178,12 @@ export async function placeDirectBid(params: {
     authMs = authRes.tokenMs;
   }
 
+  if (passes?.[uid]) {
+    throw new LiveBidError('REJECTED', 'You passed on this lot.');
+  }
+
   const db = dbOverride ?? getFirebaseClient().db;
-  const liveBidRef = ref(db, `rooms/${roomCode}/liveBid`);
+  const bidStateRef = ref(db, `rooms/${roomCode}/liveBid/bidState`);
 
   let abortReason: { code: LiveBidError['code']; message: string; priceQ?: number; priceHalf?: number } | null = null;
   let acceptedBidCount = expectedBidCount + 1;
@@ -183,7 +193,7 @@ export async function placeDirectBid(params: {
   const txStart = performance.now();
   const clickToTxStartMs = Math.round((txStart - startTotal) * 100) / 100;
   try {
-    const tx = await runTransaction(liveBidRef, (current: LiveBidState | null) => {
+    const tx = await runTransaction(bidStateRef, (current: LiveBidCoreState | null) => {
       abortReason = null;
 
       if (!current) {
@@ -245,10 +255,6 @@ export async function placeDirectBid(params: {
       }
       if (current.highestBidderUid === uid) {
         abortReason = { code: 'REJECTED', message: "You're already leading." };
-        return undefined;
-      }
-      if (current.passes?.[uid]) {
-        abortReason = { code: 'REJECTED', message: 'You passed on this lot.' };
         return undefined;
       }
 
@@ -387,7 +393,7 @@ export async function placeDirectBid(params: {
  */
 export async function submitDirectPass(params: {
   roomCode: string;
-  liveBid: LiveBidState;
+  liveBid: LiveBidState | LiveBidCoreState;
   player: RoomPlayer;
   dbOverride?: Database;
   uidOverride?: string;
@@ -401,10 +407,12 @@ export async function submitDirectPass(params: {
     uid = authRes.user.uid;
   }
 
-  if (liveBid.status !== 'open') {
+  const core = getLiveBidCore(liveBid);
+  const passes = getLiveBidPasses(liveBid);
+  if (!core || core.status !== 'open') {
     throw new LiveBidError('LOT_CLOSED', 'Lot is already closed.');
   }
-  if (liveBid.highestBidderUid === uid) {
+  if (core.highestBidderUid === uid) {
     throw new LiveBidError('REJECTED', 'You are leading — cannot pass while highest bidder.');
   }
   if (player.locked) {
@@ -414,9 +422,9 @@ export async function submitDirectPass(params: {
   if (signedCount >= MULTIPLAYER_MAX_SIGNINGS) {
     throw new LiveBidError('REJECTED', `Squad full (${MULTIPLAYER_MAX_SIGNINGS}/${MULTIPLAYER_MAX_SIGNINGS}).`);
   }
-  if (liveBid.passes?.[uid]) {
+  if (passes?.[uid]) {
     return {
-      lotIndex: liveBid.lotIndex,
+      lotIndex: core.lotIndex,
       alreadyPassed: true,
       totalClientMs: Math.round((performance.now() - start) * 100) / 100,
     };
@@ -428,7 +436,7 @@ export async function submitDirectPass(params: {
   try {
     await set(passRef, true);
     return {
-      lotIndex: liveBid.lotIndex,
+      lotIndex: core.lotIndex,
       alreadyPassed: false,
       totalClientMs: Math.round((performance.now() - start) * 100) / 100,
     };

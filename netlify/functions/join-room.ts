@@ -146,7 +146,8 @@ const check = canJoinRoom(source.metadata, players, uid);
           return undefined;
         }
 
-        const nextOrder = Object.keys(players).length;
+        const existingOrders = Object.values(players).map((p) => p.joinOrder ?? 0);
+        const nextOrder = existingOrders.length > 0 ? Math.max(...existingOrders) + 1 : 0;
         const isV2 = source.metadata.unitVersion === 2;
 
         const player: RoomPlayer = {

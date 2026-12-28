@@ -1,5 +1,7 @@
 import { get, onDisconnect, onValue, ref, set, type Database } from 'firebase/database';
+import { getLiveBidCore, getLiveBidPasses } from '../engine/multiplayerRules';
 import type {
+  LiveBidCoreState,
   LiveBidState,
   RoomMetadata,
   RoomPlayer,
@@ -81,25 +83,28 @@ export function subscribeToRoom(
 
 export function acceptMonotonicLiveBid(
   state: { latestLotIndex: number; highestBidCountForLot: number },
-  next: LiveBidState,
+  next: LiveBidState | LiveBidCoreState,
 ): boolean {
-  if (next.lotIndex < state.latestLotIndex) {
+  const core = getLiveBidCore(next);
+  if (!core) return false;
+  if (core.lotIndex < state.latestLotIndex) {
     return false;
   }
-  if (next.lotIndex > state.latestLotIndex) {
-    state.latestLotIndex = next.lotIndex;
-    state.highestBidCountForLot = next.bidCount;
+  if (core.lotIndex > state.latestLotIndex) {
+    state.latestLotIndex = core.lotIndex;
+    state.highestBidCountForLot = core.bidCount;
     return true;
   }
-  if (next.bidCount < state.highestBidCountForLot) {
+  if (core.bidCount < state.highestBidCountForLot) {
     return false;
   }
-  state.highestBidCountForLot = next.bidCount;
+  state.highestBidCountForLot = core.bidCount;
   return true;
 }
 
 /**
- * Dedicated minimal listener exclusively for `rooms/{roomCode}/liveBid` (~400 bytes).
+ * Dedicated minimal listener exclusively for `rooms/{roomCode}/liveBid` (~400 bytes),
+ * combining `liveBid/bidState` and `liveBid/passes` seamlessly.
  * Enforces monotonic `(lotIndex, bidCount)` guards so stale out-of-order updates
  * from an earlier lot or lower bidCount cannot overwrite newer state.
  */
@@ -122,11 +127,17 @@ export function subscribeToLiveBid(
         onData(null, receivedAt);
         return;
       }
-      const next = snapshot.val() as LiveBidState;
-      if (!acceptMonotonicLiveBid(guardState, next)) {
+      const raw = snapshot.val() as LiveBidState | LiveBidCoreState;
+      const core = getLiveBidCore(raw);
+      if (!core) {
+        onData(null, receivedAt);
         return;
       }
-      onData(next, receivedAt);
+      if (!acceptMonotonicLiveBid(guardState, core)) {
+        return;
+      }
+      const passes = getLiveBidPasses(raw);
+      onData(passes ? { bidState: core, passes } : { bidState: core }, receivedAt);
     },
     (error) => {
       onError(error instanceof Error ? error : new Error(String(error)));
