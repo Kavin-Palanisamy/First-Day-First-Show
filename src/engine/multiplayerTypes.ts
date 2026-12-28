@@ -7,7 +7,7 @@ export interface RoomMetadata {
   hostUid: string;
   status: RoomStatus;
   unitVersion?: 1 | 2;
-  maxPlayers: number;
+  maxPlayers?: number | null;
   startingPurse: number;
   minimumHeroines: number;
   maximumHeroines: number;
@@ -52,7 +52,7 @@ export interface CurrentLotState {
   closedAt?: number;
   passedUids?: string[];
   isReopenedRound?: boolean;
-  outcome?: 'SIGNED' | 'PASSED';
+  outcome?: 'SIGNED' | 'PASSED' | 'SKIPPED';
 }
 
 export type ActivityEventType =
@@ -62,6 +62,8 @@ export type ActivityEventType =
   | 'PLAYER_PASSED'
   | 'HEROINE_SIGNED'
   | 'HEROINE_PASSED'
+  | 'HEROINE_SKIPPED'
+  | 'SET_SKIPPED'
   | 'NEXT_HEROINE_STARTED'
   | 'AUCTION_PAUSED'
   | 'AUCTION_RESUMED'
@@ -85,7 +87,7 @@ export interface CompletedLotRecord {
   lotIndex: number;
   heroineId: string;
   set: AuctionSet;
-  outcome: 'SIGNED' | 'PASSED';
+  outcome: 'SIGNED' | 'PASSED' | 'SKIPPED';
   finalPriceQuarterCr?: number;
   finalPriceHalfCr?: number;
   winnerUid: string | null;
@@ -107,9 +109,11 @@ export interface BidHistoryRecord {
 
 export interface AuctionProgress {
   lotOrder: string[];
+  shuffleSeed?: string;
   currentIndex: number;
   processedCount: number;
   passedHeroineIds: string[];
+  skippedHeroineIds?: string[];
   reopenedPhase: boolean;
 }
 
@@ -122,13 +126,18 @@ export interface LeaderboardEntry {
   playerName: string;
   signedCount: number;
   signedIds: string[];
+  totalSpentQuarterCr?: number;
   remainingPurseQuarterCr?: number;
   remainingPurseHalfCr?: number;
   primarySquadWorth: number;
   depthScore: number;
+  bestSigningHeroineId?: string | null;
+  bestSigningName?: string | null;
+  bestSigningSet?: AuctionSet | null;
+  bestSigningPriceQuarterCr?: number | null;
 }
 
-export interface LiveBidState {
+export interface LiveBidCoreState {
   lotIndex: number;
   heroineId: string;
   set: AuctionSet;
@@ -144,6 +153,10 @@ export interface LiveBidState {
   initialEndsAt: number;
   lastBidAt: number; // 0 until first bid; updated via ServerValue.TIMESTAMP
   minReserveByNeed?: Record<string, number>; // legacy v1 keys "0".."14"
+}
+
+export interface LiveBidState {
+  bidState: LiveBidCoreState;
   passes?: Record<string, true>;
 }
 

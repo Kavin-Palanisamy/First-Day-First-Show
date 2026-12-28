@@ -89,8 +89,8 @@ function makeRoom300(endsAt: number): RoomState {
         heroineId: 'h_0',
         set: 'Trending South Indian Heroines',
         status: 'open',
-        basePriceHalfCr: liveBid.basePriceHalfCr,
-        currentPriceHalfCr: liveBid.currentPriceHalfCr,
+        basePriceHalfCr: liveBid.bidState.basePriceHalfCr,
+        currentPriceHalfCr: liveBid.bidState.currentPriceHalfCr,
         highestBidderUid: null,
         highestBidderStudioName: null,
         bidCount: 0,
@@ -141,11 +141,11 @@ describe('Listener optimization, payload savings & race conditions (Task 1–4)'
     expect(checkBefore.allowed).toBe(true);
 
     // Bid arrives concurrently AFTER server closed the lot
-    room.liveBid!.highestBidderUid = 'u1';
-    room.liveBid!.highestBidderStudioName = 'Studio 1';
-    room.liveBid!.currentPriceHalfCr = checkBefore.nextAmountHalfCr;
-    room.liveBid!.bidCount = 1;
-    room.liveBid!.lastBidAt = endsAt - 1;
+    room.liveBid!.bidState.highestBidderUid = 'u1';
+    room.liveBid!.bidState.highestBidderStudioName = 'Studio 1';
+    room.liveBid!.bidState.currentPriceHalfCr = checkBefore.nextAmountHalfCr;
+    room.liveBid!.bidState.bidCount = 1;
+    room.liveBid!.bidState.lastBidAt = endsAt - 1;
 
     const closeRes = applyCloseLotTransition(room, {
       uid: 'u1',
@@ -178,11 +178,11 @@ describe('Listener optimization, payload savings & race conditions (Task 1–4)'
     // BUT concurrently, u2 did NOT pass — wait: u1 is leading, u2..u4 passed, u5 outbids u1 before passing!
     room.liveBid!.passes = { u2: true, u3: true, u4: true };
     // u5 takes the lead at bidCount=2 BEFORE u5 passed; now eligible competitors are u1, u2, u3, u4 (u1 has NOT passed!)
-    room.liveBid!.highestBidderUid = 'u5';
-    room.liveBid!.highestBidderStudioName = 'Studio 5';
-    room.liveBid!.currentPriceHalfCr = 4;
-    room.liveBid!.bidCount = 2;
-    room.liveBid!.lastBidAt = 1_005_000;
+    room.liveBid!.bidState.highestBidderUid = 'u5';
+    room.liveBid!.bidState.highestBidderStudioName = 'Studio 5';
+    room.liveBid!.bidState.currentPriceHalfCr = 4;
+    room.liveBid!.bidState.bidCount = 2;
+    room.liveBid!.bidState.lastBidAt = 1_005_000;
 
     // Server close-lot invoked early while u1 still hasn't passed -> MUST reject because u1 is now a competitor!
     const earlyClose = applyCloseLotTransition(room, {
@@ -213,11 +213,11 @@ describe('Listener optimization, payload savings & race conditions (Task 1–4)'
   it('Task 3.4: two close-lot invocations never deduct purse twice', () => {
     const endsAt = 1_010_000;
     const room = makeRoom300(endsAt);
-    room.liveBid!.highestBidderUid = 'u3';
-    room.liveBid!.highestBidderStudioName = 'Studio 3';
-    room.liveBid!.currentPriceHalfCr = 6;
-    room.liveBid!.bidCount = 2;
-    room.liveBid!.lastBidAt = 1_004_000;
+    room.liveBid!.bidState.highestBidderUid = 'u3';
+    room.liveBid!.bidState.highestBidderStudioName = 'Studio 3';
+    room.liveBid!.bidState.currentPriceHalfCr = 6;
+    room.liveBid!.bidState.bidCount = 2;
+    room.liveBid!.bidState.lastBidAt = 1_004_000;
 
     const first = applyCloseLotTransition(room, {
       uid: 'u1',
@@ -247,9 +247,9 @@ describe('Listener optimization, payload savings & race conditions (Task 1–4)'
     // Lot 0, bidCount 0 -> accepted
     expect(acceptMonotonicLiveBid(guard, lot0Snapshot)).toBe(true);
     // Lot 0, bidCount 2 -> accepted
-    expect(acceptMonotonicLiveBid(guard, { ...lot0Snapshot, bidCount: 2 })).toBe(true);
+    expect(acceptMonotonicLiveBid(guard, { ...lot0Snapshot, bidState: { ...lot0Snapshot.bidState, bidCount: 2 } })).toBe(true);
     // Stale Lot 0, bidCount 1 arriving out of order -> rejected
-    expect(acceptMonotonicLiveBid(guard, { ...lot0Snapshot, bidCount: 1 })).toBe(false);
+    expect(acceptMonotonicLiveBid(guard, { ...lot0Snapshot, bidState: { ...lot0Snapshot.bidState, bidCount: 1 } })).toBe(false);
 
     // Advance cleanly to Lot 1
     const closed = applyCloseLotTransition(room, { uid: 'u1', requestedLotIndex: 0, serverNowMs: 1_010_500 });
@@ -265,9 +265,14 @@ describe('Listener optimization, payload savings & race conditions (Task 1–4)'
     // Lot 1 opens with bidCount 0 -> accepted, advances guard to lot 1
     expect(acceptMonotonicLiveBid(guard, advanced.nextState.liveBid!)).toBe(true);
     // Delayed stale snapshot from Lot 0 arriving after Lot 1 opened -> rejected
-    expect(acceptMonotonicLiveBid(guard, { ...lot0Snapshot, bidCount: 5 })).toBe(false);
+    expect(acceptMonotonicLiveBid(guard, { ...lot0Snapshot, bidState: { ...lot0Snapshot.bidState, bidCount: 5 } })).toBe(false);
     // Reconnect / fresh Lot 1 bidCount 1 -> accepted
-    expect(acceptMonotonicLiveBid(guard, { ...advanced.nextState.liveBid!, bidCount: 1 })).toBe(true);
+    expect(
+      acceptMonotonicLiveBid(guard, {
+        ...advanced.nextState.liveBid!,
+        bidState: { ...advanced.nextState.liveBid!.bidState, bidCount: 1 },
+      }),
+    ).toBe(true);
   });
 
   it('Task 4: correlates listener arrival and React render telemetry cleanly', () => {

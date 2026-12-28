@@ -104,12 +104,14 @@ describe('Hybrid liveBid state, dynamic reserve table & server settlement', () =
       },
       players,
       liveBid: {
-        ...liveBid0,
-        currentPriceHalfCr: 8,
-        highestBidderUid: 'u2',
-        highestBidderStudioName: 'Cauvery Pictures',
-        bidCount: 3,
-        lastBidAt: 1_005_000,
+        bidState: {
+          ...liveBid0.bidState,
+          currentPriceHalfCr: 8,
+          highestBidderUid: 'u2',
+          highestBidderStudioName: 'Cauvery Pictures',
+          bidCount: 3,
+          lastBidAt: 1_005_000,
+        },
         passes: { u1: true }, // competitor passed directly in RTDB
       },
       auction: {
@@ -147,7 +149,7 @@ describe('Hybrid liveBid state, dynamic reserve table & server settlement', () =
 
     expect(closed.result.outcome).toBe('SIGNED');
     expect(closed.result.winnerName).toBe('Cauvery Pictures');
-    expect(closed.nextState.liveBid!.status).toBe('closed');
+    expect(closed.nextState.liveBid!.bidState.status).toBe('closed');
     expect(closed.nextState.players.u2.purseHalfCr).toBe(MULTIPLAYER_STARTING_PURSE_HALF_CR - 8);
     expect(closed.nextState.players.u2.signedIds).toEqual(['h1']);
     expect(closed.nextState.players.u2.signedCount).toBe(1);
@@ -163,13 +165,13 @@ describe('Hybrid liveBid state, dynamic reserve table & server settlement', () =
     if (!('nextState' in advanced)) return;
 
     const nextLive = advanced.nextState.liveBid!;
-    expect(nextLive.lotIndex).toBe(1);
-    expect(nextLive.heroineId).toBe('h2');
-    expect(nextLive.status).toBe('open');
-    expect(nextLive.bidCount).toBe(0);
-    expect(nextLive.highestBidderUid).toBe('');
-    expect(nextLive.lastBidAt).toBe(0);
+    expect(nextLive.bidState.lotIndex).toBe(1);
+    expect(nextLive.bidState.heroineId).toBe('h2');
+    expect(nextLive.bidState.status).toBe('open');
+    expect(nextLive.bidState.bidCount).toBe(0);
+    expect(nextLive.bidState.highestBidderUid).toBe('');
+    expect(nextLive.bidState.lastBidAt).toBe(0);
     expect(nextLive.passes).toBeUndefined();
-    expect(nextLive.minReserveByNeed!['1']).toBe(2); // h3 is tier 1 (2 half-Cr)
+    expect(nextLive.bidState.minReserveByNeed!['1']).toBe(2); // h3 is tier 1 (2 half-Cr)
   });
 });

@@ -3,7 +3,6 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   MULTIPLAYER_LOT_DURATION_MS,
-  MULTIPLAYER_MAX_PLAYERS,
   MULTIPLAYER_MAX_SIGNINGS,
   MULTIPLAYER_MIN_SIGNINGS,
   MULTIPLAYER_STARTING_PURSE_CR,
@@ -14,6 +13,7 @@ import {
   canJoinRoom,
   canLockSquad,
   canStartAuction,
+  checkAuctionCapacityFeasibility,
   computeDynamicReserveHalfCr,
   computeMultiplayerLeaderboard,
   crToHalfCr,
@@ -29,7 +29,7 @@ function makeMeta(overrides: Partial<RoomMetadata> = {}): RoomMetadata {
     roomCode: 'AB12CD',
     hostUid: 'u1',
     status: 'waiting',
-    maxPlayers: MULTIPLAYER_MAX_PLAYERS,
+    maxPlayers: null,
     startingPurse: MULTIPLAYER_STARTING_PURSE_CR,
     minimumHeroines: MULTIPLAYER_MIN_SIGNINGS,
     maximumHeroines: MULTIPLAYER_MAX_SIGNINGS,
@@ -68,10 +68,10 @@ describe('multiplayerRules — all 22 required checks', () => {
     expect(wa).toContain(encodeURIComponent(invite));
   });
 
-  it('3, 4, 5 & 7. allows joining up to 5 with ₹100 Cr, rejects 6th, duplicate UID, and started rooms', () => {
+  it('3, 4, 5 & 7. allows more than 5 participants with ₹100 Cr, rejects duplicate UID and started rooms', () => {
     const meta = makeMeta();
     const players: Record<string, RoomPlayer> = {};
-    for (let i = 0; i < 5; i++) {
+    for (let i = 0; i < 8; i++) {
       const check = canJoinRoom(meta, players, `u${i + 1}`);
       expect(check.allowed).toBe(true);
       players[`u${i + 1}`] = makePlayer(`u${i + 1}`, i);
@@ -80,10 +80,10 @@ describe('multiplayerRules — all 22 required checks', () => {
 
     // Reject duplicate UID
     expect(canJoinRoom(meta, players, 'u1').allowed).toBe(false);
-    // Reject 6th participant
-    expect(canJoinRoom(meta, players, 'u6')).toMatchObject({ allowed: false });
     // Reject joining after start
     expect(canJoinRoom(makeMeta({ status: 'active' }), { u1: makePlayer('u1', 0) }, 'u2').allowed).toBe(false);
+    // Capacity feasibility helper
+    expect(checkAuctionCapacityFeasibility({ eligibleHeroineCount: 194, studioCount: 8 }).feasible).toBe(true);
   });
 
   it('6 & 19. requires min 2 participants and host permission to start', () => {
@@ -251,7 +251,7 @@ describe('multiplayerRules — all 22 required checks', () => {
     expect(board[0].primarySquadWorth).toBe(120);
     expect(board[0].depthScore).toBe(8);
     expect(board[1].uid).toBe('u1');
-    expect(board[1].rankLabel).toBe('SECOND PLACE');
+    expect(board[1].rankLabel).toBe('2ND PLACE');
   });
 
   it('21 & 22. enforces database.rules.json blocking direct client writes and keeping scores private', () => {

@@ -1,12 +1,14 @@
+import { AUCTION_SET_ORDER, type HeroinePublic } from './heroineTypes';
 import type {
+  CompletedLotRecord,
   CurrentLotState,
   LeaderboardEntry,
+  LiveBidCoreState,
   LiveBidState,
   RoomMetadata,
   RoomPlayer,
 } from './multiplayerTypes';
 
-export const MULTIPLAYER_MAX_PLAYERS = 5;
 export const MULTIPLAYER_MIN_PLAYERS_TO_START = 2;
 export const MULTIPLAYER_STARTING_PURSE_CR = 100;
 export const MULTIPLAYER_STARTING_PURSE_HALF_CR = 200; // Legacy v1: ₹100 Cr in integer half-Cr units
@@ -16,17 +18,96 @@ export const MULTIPLAYER_CURRENT_UNIT_VERSION = 2 as const;
 export const MULTIPLAYER_MIN_SIGNINGS = 15;
 export const MULTIPLAYER_MAX_SIGNINGS = 20;
 export const MULTIPLAYER_LOT_DURATION_MS = 10_000;
-export const ALLOWED_LOT_DURATION_SECONDS = [10, 15, 20, 30] as const;
+export const ALLOWED_LOT_DURATION_SECONDS = [5, 10, 15, 20] as const;
+export const ALLOWED_LOT_DURATION_MS = [5000, 10000, 15000, 20000] as const;
 
-export function normalizeLotDurationMs(secondsOrMs?: number): number {
-  if (typeof secondsOrMs !== 'number' || !Number.isFinite(secondsOrMs)) {
+export function isValidLotDurationMs(ms: number): boolean {
+  return (ALLOWED_LOT_DURATION_MS as readonly number[]).includes(ms);
+}
+
+export function normalizeLotDurationMs(secondsOrMs?: number, strict = false): number {
+  if (secondsOrMs === undefined || secondsOrMs === null) {
     return MULTIPLAYER_LOT_DURATION_MS;
   }
-  const sec = secondsOrMs >= 1000 ? Math.round(secondsOrMs / 1000) : Math.round(secondsOrMs);
-  if (sec <= 10) return 10_000;
-  if (sec <= 15) return 15_000;
-  if (sec <= 20) return 20_000;
-  return 30_000;
+  if (typeof secondsOrMs !== 'number' || !Number.isFinite(secondsOrMs)) {
+    throw new Error('Invalid lot timer duration.');
+  }
+  const ms = secondsOrMs >= 1000 ? Math.round(secondsOrMs) : Math.round(secondsOrMs * 1000);
+  if (isValidLotDurationMs(ms)) {
+    return ms;
+  }
+  if (strict) {
+    throw new Error('Allowed auction timers are strictly 5, 10, 15, or 20 seconds.');
+  }
+  throw new Error('Allowed auction timers are strictly 5, 10, 15, or 20 seconds.');
+}
+
+export function getLiveBidCore(
+  liveBid: LiveBidState | LiveBidCoreState | null | undefined,
+): LiveBidCoreState | null {
+  if (!liveBid) return null;
+  if ('bidState' in liveBid && liveBid.bidState) {
+    return liveBid.bidState;
+  }
+  return liveBid as LiveBidCoreState;
+}
+
+export function getLiveBidPasses(
+  liveBid: (LiveBidState | (LiveBidCoreState & { passes?: Record<string, true> })) | null | undefined,
+): Record<string, true> | undefined {
+  if (!liveBid) return undefined;
+  return liveBid.passes;
+}
+
+/**
+ * Deterministic-capable Fisher-Yates shuffle within each of the 5 auction sets.
+ * Preserves the exact 5-set progression order while randomizing heroine order per set.
+ */
+export function shuffleHeroinesBySet<T extends Pick<HeroinePublic, 'id' | 'set'>>(
+  heroines: T[],
+  seed?: string,
+): { orderedHeroines: T[]; lotOrder: string[]; shuffleSeed: string } {
+  const resolvedSeed =
+    seed && seed.trim().length > 0 ? seed.trim() : `seed_${generateRoomCode(10)}_${Date.now().toString(36)}`;
+
+  // FNV-1a 32-bit hash -> Mulberry32 PRNG
+  let h = 2166136261;
+  for (let i = 0; i < resolvedSeed.length; i++) {
+    h ^= resolvedSeed.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  let state = h >>> 0 || 1;
+  const nextRand = () => {
+    state |= 0;
+    state = (state + 0x6d2b79f5) | 0;
+    let t = Math.imul(state ^ (state >>> 15), 1 | state);
+    t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+
+  const orderedHeroines: T[] = [];
+  const seenIds = new Set<string>();
+
+  for (const setName of AUCTION_SET_ORDER) {
+    const bucket = heroines.filter((item) => {
+      if (item.set !== setName || seenIds.has(item.id)) return false;
+      seenIds.add(item.id);
+      return true;
+    });
+    for (let i = bucket.length - 1; i > 0; i--) {
+      const j = Math.floor(nextRand() * (i + 1));
+      const tmp = bucket[i];
+      bucket[i] = bucket[j];
+      bucket[j] = tmp;
+    }
+    orderedHeroines.push(...bucket);
+  }
+
+  return {
+    orderedHeroines,
+    lotOrder: orderedHeroines.map((item) => item.id),
+    shuffleSeed: resolvedSeed,
+  };
 }
 export const MULTIPLAYER_LOT_ADVANCE_DELAY_MS = 1_800;
 export const MULTIPLAYER_CLOSE_FAILOVER_DELAY_MS = 1_200;
@@ -264,22 +345,45 @@ export function computeMinReserveTable(remainingBasePricesHalfCr: number[]): Rec
  * and `ServerValue.TIMESTAMP`-validated `lastBidAt`.
  */
 export function getLiveBidDeadlineMs(
-  liveBid: Pick<LiveBidState, 'initialEndsAt' | 'lastBidAt'>,
+  liveBid: Pick<LiveBidCoreState, 'initialEndsAt' | 'lastBidAt'> | LiveBidState,
   lotDurationMs = MULTIPLAYER_LOT_DURATION_MS,
 ): number {
+  const core =
+    'bidState' in liveBid && liveBid.bidState ? liveBid.bidState : (liveBid as Pick<LiveBidCoreState, 'initialEndsAt' | 'lastBidAt'>);
   const safeDuration = Math.max(1000, lotDurationMs);
-  return liveBid.lastBidAt > 0
-    ? Math.max(liveBid.initialEndsAt, liveBid.lastBidAt + safeDuration)
-    : liveBid.initialEndsAt;
+  return core.lastBidAt > 0
+    ? Math.max(core.initialEndsAt, core.lastBidAt + safeDuration)
+    : core.initialEndsAt;
 }
 
-export interface MultiplayerBidCheck {
-  allowed: boolean;
-  nextAmountQuarterCr?: number;
-  reserveQuarterCr?: number;
-  nextAmountHalfCr: number;
-  reserveHalfCr: number;
+export interface AuctionCapacityFeasibility {
+  feasible: boolean;
+  maxFeasibleStudios: number;
+  requiredHeroines: number;
+  eligibleHeroines: number;
+  studioCount: number;
   reason: string | null;
+}
+
+export function checkAuctionCapacityFeasibility(params: {
+  eligibleHeroineCount: number;
+  studioCount: number;
+  minSquadSize?: number;
+}): AuctionCapacityFeasibility {
+  const minSquadSize = params.minSquadSize ?? MULTIPLAYER_MIN_SIGNINGS;
+  const maxFeasibleStudios = Math.floor(params.eligibleHeroineCount / minSquadSize);
+  const requiredHeroines = params.studioCount * minSquadSize;
+  const feasible = params.eligibleHeroineCount >= requiredHeroines;
+  return {
+    feasible,
+    maxFeasibleStudios,
+    requiredHeroines,
+    eligibleHeroines: params.eligibleHeroineCount,
+    studioCount: params.studioCount,
+    reason: feasible
+      ? null
+      : `Not enough eligible heroines (${params.eligibleHeroineCount}) for ${params.studioCount} studios × ${minSquadSize} minimum signings (${requiredHeroines} required; max feasible studios: ${maxFeasibleStudios}).`,
+  };
 }
 
 export function canJoinRoom(
@@ -297,7 +401,7 @@ export function canJoinRoom(
     return { allowed: false, reason: 'You have already joined this room.' };
   }
   const count = Object.keys(players).length;
-  if (count >= metadata.maxPlayers) {
+  if (metadata.maxPlayers && count >= metadata.maxPlayers) {
     return { allowed: false, reason: `Room is full (${metadata.maxPlayers}/${metadata.maxPlayers} studios).` };
   }
   return { allowed: true, reason: null };
@@ -307,6 +411,7 @@ export function canStartAuction(
   metadata: RoomMetadata,
   players: Record<string, RoomPlayer>,
   requesterUid: string,
+  eligibleHeroineCount?: number,
 ): { allowed: boolean; reason: string | null } {
   if (metadata.hostUid !== requesterUid) {
     return { allowed: false, reason: 'Only the room host can start the auction.' };
@@ -321,10 +426,25 @@ export function canStartAuction(
       reason: `At least ${MULTIPLAYER_MIN_PLAYERS_TO_START} studios are required to start.`,
     };
   }
-  if (count > MULTIPLAYER_MAX_PLAYERS) {
-    return { allowed: false, reason: `Maximum ${MULTIPLAYER_MAX_PLAYERS} studios allowed.` };
+  if (eligibleHeroineCount !== undefined) {
+    const cap = checkAuctionCapacityFeasibility({
+      eligibleHeroineCount,
+      studioCount: count,
+    });
+    if (!cap.feasible) {
+      return { allowed: false, reason: cap.reason };
+    }
   }
   return { allowed: true, reason: null };
+}
+
+export interface MultiplayerBidCheck {
+  allowed: boolean;
+  nextAmountQuarterCr?: number;
+  reserveQuarterCr?: number;
+  nextAmountHalfCr: number;
+  reserveHalfCr: number;
+  reason: string | null;
 }
 
 export function validatePlayerBid(params: {
@@ -623,26 +743,38 @@ export function getPassConsensus(
   };
 }
 
-const RANK_LABELS = [
-  'CHAMPION STUDIO',
-  'SECOND PLACE',
-  'THIRD PLACE',
-  'FOURTH PLACE',
-  'FIFTH PLACE',
-];
+function formatOrdinalRankLabel(rank: number): string {
+  if (rank === 1) return 'CHAMPION STUDIO';
+  if (rank === 2) return '2ND PLACE';
+  if (rank === 3) return '3RD PLACE';
+  return `${rank}TH PLACE`;
+}
 
 /**
  * Authoritative server-side leaderboard calculation using private Career Scores ONLY.
  * - Primary Squad Worth = sum of Career Scores of the best 15 signed heroines
  * - Tie-break 1 = sum of Career Scores of additional signed heroines (16-20)
- * - Tie-break 2 = remaining purse (purseHalfCr)
+ * - Tie-break 2 = remaining purse
  * - Tie-break 3 = joinOrder
+ * Also computes total expenditure and each studio's highest-scoring Best Signing
+ * (identified without exposing individual numerical Career Scores).
  */
 export function computeMultiplayerLeaderboard(
   players: Record<string, RoomPlayer>,
   privateCareerScores: Record<string, number>,
   unitVersion?: 1 | 2,
+  completedLots?: Record<string, CompletedLotRecord>,
+  heroineById?: Map<string, Pick<HeroinePublic, 'id' | 'name' | 'set'>>,
 ): LeaderboardEntry[] {
+  const priceByHeroineId = new Map<string, number>();
+  if (completedLots) {
+    for (const lot of Object.values(completedLots)) {
+      if (lot.outcome === 'SIGNED') {
+        priceByHeroineId.set(lot.heroineId, getCompletedLotFinalPriceQuarterCr(lot, unitVersion));
+      }
+    }
+  }
+
   const rows = Object.values(players).map((p) => {
     const signedIds = p.signedIds ?? [];
     const scoresDesc = signedIds
@@ -653,6 +785,21 @@ export function computeMultiplayerLeaderboard(
     const primarySquadWorth = Math.round(best15.reduce((s, v) => s + v, 0) * 100) / 100;
     const depthScore = Math.round(depth.reduce((s, v) => s + v, 0) * 100) / 100;
     const remainingPurseQuarterCr = getPlayerPurseQuarterCr(p, unitVersion);
+    const totalSpentQuarterCr = Math.max(
+      0,
+      MULTIPLAYER_STARTING_PURSE_QUARTER_CR - remainingPurseQuarterCr,
+    );
+
+    let bestSigningHeroineId: string | null = null;
+    let bestScore = -1;
+    for (const id of signedIds) {
+      const s = privateCareerScores[id] ?? 0;
+      if (s > bestScore) {
+        bestScore = s;
+        bestSigningHeroineId = id;
+      }
+    }
+    const bestMeta = bestSigningHeroineId ? heroineById?.get(bestSigningHeroineId) : undefined;
 
     return {
       rank: 0,
@@ -663,10 +810,16 @@ export function computeMultiplayerLeaderboard(
       playerName: p.playerName,
       signedCount: signedIds.length,
       signedIds,
+      totalSpentQuarterCr,
       remainingPurseQuarterCr,
       remainingPurseHalfCr: p.purseHalfCr ?? Math.round(remainingPurseQuarterCr / 2),
       primarySquadWorth,
       depthScore,
+      bestSigningHeroineId,
+      bestSigningName: bestMeta?.name ?? bestSigningHeroineId,
+      bestSigningSet: bestMeta?.set ?? null,
+      bestSigningPriceQuarterCr:
+        bestSigningHeroineId !== null ? (priceByHeroineId.get(bestSigningHeroineId) ?? null) : null,
       joinOrder: p.joinOrder,
     };
   });
@@ -682,16 +835,21 @@ export function computeMultiplayerLeaderboard(
 
   return rows.map((row, idx) => ({
     rank: idx + 1,
-    rankLabel: RANK_LABELS[idx] ?? `RANK ${idx + 1}`,
+    rankLabel: formatOrdinalRankLabel(idx + 1),
     uid: row.uid,
     studioId: row.studioId,
     studioName: row.studioName,
     playerName: row.playerName,
     signedCount: row.signedCount,
     signedIds: row.signedIds,
+    totalSpentQuarterCr: row.totalSpentQuarterCr,
     remainingPurseQuarterCr: row.remainingPurseQuarterCr,
     remainingPurseHalfCr: row.remainingPurseHalfCr,
     primarySquadWorth: row.primarySquadWorth,
     depthScore: row.depthScore,
+    bestSigningHeroineId: row.bestSigningHeroineId,
+    bestSigningName: row.bestSigningName,
+    bestSigningSet: row.bestSigningSet,
+    bestSigningPriceQuarterCr: row.bestSigningPriceQuarterCr,
   }));
 }

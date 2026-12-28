@@ -1,4 +1,4 @@
-import type { HeroinePublic } from './heroineTypes';
+import type { AuctionSet, HeroinePublic } from './heroineTypes';
 import {
   MULTIPLAYER_BASE_PRICE_QUARTER_CR,
   MULTIPLAYER_LOT_ADVANCE_DELAY_MS,
@@ -9,7 +9,9 @@ import {
   crToHalfCr,
   formatHalfCr,
   formatQuarterCr,
+  getLiveBidCore,
   getLiveBidDeadlineMs,
+  getLiveBidPasses,
   getLotCurrentPriceQuarterCr,
   getPassConsensus,
   getPlayerPurseQuarterCr,
@@ -20,6 +22,7 @@ import type {
   ActivityEvent,
   CompletedLotRecord,
   CurrentLotState,
+  LiveBidCoreState,
   LiveBidState,
   RoomPlayer,
   RoomState,
@@ -28,7 +31,7 @@ import type {
 export const MAX_ACTIVITY_EVENTS = 40;
 
 export interface CloseLotResult {
-  outcome: 'SIGNED' | 'PASSED';
+  outcome: 'SIGNED' | 'PASSED' | 'SKIPPED';
   winnerName: string | null;
   lotIndex: number;
   alreadyClosed: boolean;
@@ -44,13 +47,34 @@ export interface AdvanceLotResult {
   endsAt?: number;
 }
 
+export interface SkipHeroineResult {
+  skippedHeroineId: string;
+  skippedLotIndex: number;
+  voidedBidCount: number;
+  voidedStudioName: string | null;
+  exhausted: boolean;
+  nextLotIndex: number;
+  nextHeroineId?: string;
+  alreadySkipped: boolean;
+}
+
+export interface SkipSetResult {
+  skippedSet: AuctionSet;
+  skippedCount: number;
+  skippedHeroineIds: string[];
+  voidedBidCount: number;
+  exhausted: boolean;
+  nextLotIndex: number;
+  nextHeroineId?: string;
+}
+
 export interface PassLotResult {
   lotIndex: number;
   alreadyPassed: boolean;
   passedCount: number;
   eligibleCount: number;
   closedEarly: boolean;
-  outcome?: 'SIGNED' | 'PASSED';
+  outcome?: 'SIGNED' | 'PASSED' | 'SKIPPED';
   winnerName?: string | null;
   closedAt?: number;
 }
@@ -102,7 +126,7 @@ export function buildLiveBidForLot(params: {
   const unitVersion =
     params.unitVersion ?? (params.remainingBasePricesQuarterCr !== undefined ? 2 : 1);
   if (unitVersion === 2) {
-    return {
+    const bidState: LiveBidCoreState = {
       lotIndex: params.lotIndex,
       heroineId: params.heroine.id,
       set: params.heroine.set,
@@ -118,10 +142,11 @@ export function buildLiveBidForLot(params: {
         params.remainingBasePricesQuarterCr ?? [],
       ),
     };
+    return { bidState };
   }
 
   const baseHalfCr = crToHalfCr(params.heroine.popularityTier);
-  return {
+  const bidState: LiveBidCoreState = {
     lotIndex: params.lotIndex,
     heroineId: params.heroine.id,
     set: params.heroine.set,
@@ -135,31 +160,33 @@ export function buildLiveBidForLot(params: {
     lastBidAt: 0,
     minReserveByNeed: computeMinReserveTable(params.remainingBasePricesHalfCr ?? []),
   };
+  return { bidState };
 }
 
 /**
  * Reconciles `auction.currentLot` with the authoritative `liveBid` hot state
- * before server-side settlement runs in `close-lot`.
+ * (`rooms/{roomCode}/liveBid/bidState` and sibling `passes`) before settlement.
  */
 export function syncCurrentLotFromLiveBid(current: RoomState): void {
-  const live = current.liveBid;
+  const core = getLiveBidCore(current.liveBid);
+  const passes = getLiveBidPasses(current.liveBid);
   const lot = current.auction?.currentLot;
-  if (!live || !lot || live.lotIndex !== lot.lotIndex) return;
+  if (!core || !lot || core.lotIndex !== lot.lotIndex) return;
 
-  if (isQuarterCrRoom(current.metadata) || live.currentPriceQuarterCr !== undefined) {
-    lot.currentPriceQuarterCr = live.currentPriceQuarterCr;
+  if (isQuarterCrRoom(current.metadata) || core.currentPriceQuarterCr !== undefined) {
+    lot.currentPriceQuarterCr = core.currentPriceQuarterCr;
   } else {
-    lot.currentPriceHalfCr = live.currentPriceHalfCr;
+    lot.currentPriceHalfCr = core.currentPriceHalfCr;
   }
-  lot.highestBidderUid = live.highestBidderUid ? live.highestBidderUid : null;
-  lot.highestBidderStudioName = live.highestBidderStudioName ? live.highestBidderStudioName : null;
-  lot.bidCount = live.bidCount;
+  lot.highestBidderUid = core.highestBidderUid ? core.highestBidderUid : null;
+  lot.highestBidderStudioName = core.highestBidderStudioName ? core.highestBidderStudioName : null;
+  lot.bidCount = core.bidCount;
   lot.endsAt = getLiveBidDeadlineMs(
-    live,
+    core,
     current.metadata.lotDurationMs ?? MULTIPLAYER_LOT_DURATION_MS,
   );
-  if (live.passes) {
-    lot.passedUids = Object.keys(live.passes).filter((k) => live.passes![k]);
+  if (passes) {
+    lot.passedUids = Object.keys(passes).filter((k) => passes[k]);
   }
 }
 
@@ -262,8 +289,9 @@ export function applyCloseLotTransition(
 
   // Idempotent return when another client/retry already closed this lot
   if (lot.status === 'closed') {
-    if (current.liveBid && current.liveBid.lotIndex === lot.lotIndex) {
-      current.liveBid.status = 'closed';
+    const liveCore = getLiveBidCore(current.liveBid);
+    if (liveCore && liveCore.lotIndex === lot.lotIndex) {
+      liveCore.status = 'closed';
     }
     const existing = completedLots[`lot_${lot.lotIndex}`];
     return {
@@ -296,8 +324,9 @@ export function applyCloseLotTransition(
   const progress = current.auction.progress;
   lot.status = 'closed';
   lot.closedAt = serverNowMs;
-  if (current.liveBid && current.liveBid.lotIndex === lot.lotIndex) {
-    current.liveBid.status = 'closed';
+  const liveCore = getLiveBidCore(current.liveBid);
+  if (liveCore && liveCore.lotIndex === lot.lotIndex) {
+    liveCore.status = 'closed';
   }
 
   const isV2 = isQuarterCrRoom(current.metadata);
@@ -542,7 +571,8 @@ export function applyPassLotTransition(
   }
 
   lot.passedUids = [...existingPassed, uid];
-  if (current.liveBid && current.liveBid.lotIndex === lot.lotIndex) {
+  const liveCore = getLiveBidCore(current.liveBid);
+  if (liveCore && liveCore.lotIndex === lot.lotIndex && current.liveBid) {
     current.liveBid.passes = { ...(current.liveBid.passes ?? {}), [uid]: true };
   }
   const label = heroineName ?? lot.heroineId;
@@ -780,6 +810,406 @@ export function applyAdvanceLotTransition(
       alreadyAdvanced: false,
       heroineId: heroine.id,
       endsAt,
+    },
+  };
+}
+
+function openLotInRoom(params: {
+  current: RoomState;
+  heroine: Pick<HeroinePublic, 'id' | 'set' | 'popularityTier'> & { name?: string };
+  lotIndex: number;
+  serverNowMs: number;
+}): { endsAt: number } {
+  const { current, heroine, lotIndex, serverNowMs } = params;
+  const isV2 = isQuarterCrRoom(current.metadata);
+  const lotDurationMs = current.metadata.lotDurationMs ?? MULTIPLAYER_LOT_DURATION_MS;
+  const endsAt = serverNowMs + lotDurationMs;
+  const progress = current.auction!.progress!;
+
+  if (isV2) {
+    const remainingBasePricesQuarterCr = computeRemainingBasePricesQuarterCr(progress);
+    current.auction!.currentLot = {
+      lotIndex,
+      heroineId: heroine.id,
+      set: heroine.set,
+      status: 'open',
+      basePriceQuarterCr: MULTIPLAYER_BASE_PRICE_QUARTER_CR,
+      currentPriceQuarterCr: MULTIPLAYER_BASE_PRICE_QUARTER_CR,
+      highestBidderUid: null,
+      highestBidderStudioName: null,
+      bidCount: 0,
+      endsAt,
+      passedUids: [],
+      isReopenedRound: progress.reopenedPhase,
+    };
+
+    current.liveBid = buildLiveBidForLot({
+      heroine,
+      lotIndex,
+      remainingBasePricesQuarterCr,
+      serverNowMs,
+      lotDurationMs,
+      unitVersion: 2,
+    });
+  } else {
+    const baseHalfCr = crToHalfCr(heroine.popularityTier);
+    current.auction!.currentLot = {
+      lotIndex,
+      heroineId: heroine.id,
+      set: heroine.set,
+      status: 'open',
+      basePriceHalfCr: baseHalfCr,
+      currentPriceHalfCr: baseHalfCr,
+      highestBidderUid: null,
+      highestBidderStudioName: null,
+      bidCount: 0,
+      endsAt,
+      passedUids: [],
+      isReopenedRound: progress.reopenedPhase,
+    };
+
+    current.liveBid = buildLiveBidForLot({
+      heroine,
+      lotIndex,
+      remainingBasePricesHalfCr: [],
+      serverNowMs,
+      lotDurationMs,
+      unitVersion: 1,
+    });
+  }
+
+  return { endsAt };
+}
+
+/**
+ * Host-only atomic transition to SKIP the current heroine lot (voiding any current bids
+ * with zero purse deduction and preventing the skipped heroine from reappearing).
+ */
+export function applySkipHeroineTransition(
+  current: RoomState,
+  params: {
+    uid: string;
+    requestedLotIndex?: number;
+    heroineName?: string;
+    heroineById: Map<string, Pick<HeroinePublic, 'id' | 'set' | 'popularityTier'> & { name?: string }>;
+    serverNowMs: number;
+  },
+): TransitionOutcome<SkipHeroineResult> {
+  const { uid, requestedLotIndex, heroineName, heroineById, serverNowMs } = params;
+  if (current.metadata.hostUid !== uid) {
+    return { abortReason: 'Only the room host can skip a heroine.', statusCode: 403 };
+  }
+  if (current.metadata.status !== 'active') {
+    return { abortReason: `Room is not active (status: ${current.metadata.status}).`, statusCode: 409 };
+  }
+  if (!current.auction?.currentLot || !current.auction.progress) {
+    return { abortReason: 'Auction lot is not active.', statusCode: 409 };
+  }
+
+  syncCurrentLotFromLiveBid(current);
+  const lot = current.auction.currentLot;
+  const progress = current.auction.progress;
+
+  if (requestedLotIndex !== undefined && requestedLotIndex !== lot.lotIndex) {
+    if (requestedLotIndex < lot.lotIndex) {
+      const prior = current.auction.completedLots?.[`lot_${requestedLotIndex}`];
+      if (prior?.outcome === 'SKIPPED') {
+        return {
+          nextState: current,
+          result: {
+            skippedHeroineId: prior.heroineId,
+            skippedLotIndex: requestedLotIndex,
+            voidedBidCount: prior.bidCount,
+            voidedStudioName: prior.winnerStudioName,
+            exhausted: false,
+            nextLotIndex: lot.lotIndex,
+            nextHeroineId: lot.heroineId,
+            alreadySkipped: true,
+          },
+        };
+      }
+      return { abortReason: 'Duplicate or stale skip request — lot already finalized.', statusCode: 409 };
+    }
+    return { abortReason: `Lot index mismatch (expected ${lot.lotIndex}, got ${requestedLotIndex}).`, statusCode: 409 };
+  }
+
+  if (lot.status === 'closed') {
+    return { abortReason: 'Current lot is already closed.', statusCode: 409 };
+  }
+
+  const voidedBidCount = lot.bidCount;
+  const voidedStudioName = lot.highestBidderStudioName;
+  const label = heroineName ?? heroineById.get(lot.heroineId)?.name ?? lot.heroineId;
+
+  // Record SKIPPED without deducting any purse or awarding the heroine
+  lot.status = 'closed';
+  lot.closedAt = serverNowMs;
+  lot.outcome = 'SKIPPED';
+  const liveCore = getLiveBidCore(current.liveBid);
+  if (liveCore && liveCore.lotIndex === lot.lotIndex) {
+    liveCore.status = 'closed';
+  }
+
+  if (!current.auction.completedLots) current.auction.completedLots = {};
+  current.auction.completedLots[`lot_${lot.lotIndex}`] = {
+    lotIndex: lot.lotIndex,
+    heroineId: lot.heroineId,
+    set: lot.set,
+    outcome: 'SKIPPED',
+    ...(isQuarterCrRoom(current.metadata) ? { finalPriceQuarterCr: 0 } : { finalPriceHalfCr: 0 }),
+    winnerUid: null,
+    winnerStudioName: null,
+    bidCount: voidedBidCount,
+    closedAt: serverNowMs,
+    ...(lot.isReopenedRound ? { isReopenedRound: true } : {}),
+  };
+
+  progress.processedCount = (progress.processedCount ?? 0) + 1;
+  progress.skippedHeroineIds = Array.from(new Set([...(progress.skippedHeroineIds ?? []), lot.heroineId]));
+  progress.passedHeroineIds = (progress.passedHeroineIds ?? []).filter((id) => id !== lot.heroineId);
+
+  appendActivityEvent(current, {
+    id: `lot_${lot.lotIndex}_skipped`,
+    type: 'HEROINE_SKIPPED',
+    lotIndex: lot.lotIndex,
+    heroineId: lot.heroineId,
+    heroineName: label,
+    at: serverNowMs,
+    message:
+      voidedBidCount > 0 && voidedStudioName
+        ? `Host skipped ${label} (${voidedStudioName}'s bid voided, zero purse deducted).`
+        : `Host skipped ${label}.`,
+  });
+
+  // Immediately advance to the next remaining heroine in the shuffled order
+  let nextIdx = progress.currentIndex + 1;
+  let nextHeroineId = progress.lotOrder[nextIdx];
+  if (!nextHeroineId) {
+    const passed = progress.passedHeroineIds ?? [];
+    if (needsReopenedPassedLots(current.players) && passed.length > 0) {
+      progress.lotOrder = [...passed];
+      progress.passedHeroineIds = [];
+      progress.currentIndex = 0;
+      progress.reopenedPhase = true;
+      nextIdx = 0;
+      nextHeroineId = progress.lotOrder[0];
+    } else {
+      return {
+        nextState: current,
+        result: {
+          skippedHeroineId: lot.heroineId,
+          skippedLotIndex: lot.lotIndex,
+          voidedBidCount,
+          voidedStudioName,
+          exhausted: true,
+          nextLotIndex: -1,
+          alreadySkipped: false,
+        },
+      };
+    }
+  }
+
+  const nextHeroine = heroineById.get(nextHeroineId);
+  if (!nextHeroine) {
+    return { abortReason: `Next heroine ${nextHeroineId} not found in catalogue.`, statusCode: 409 };
+  }
+
+  const nextLotIndex = lot.lotIndex + 1;
+  progress.currentIndex = nextIdx;
+  openLotInRoom({ current, heroine: nextHeroine, lotIndex: nextLotIndex, serverNowMs });
+
+  appendActivityEvent(current, {
+    id: `lot_${nextLotIndex}_started`,
+    type: 'NEXT_HEROINE_STARTED',
+    lotIndex: nextLotIndex,
+    heroineId: nextHeroine.id,
+    heroineName: nextHeroine.name ?? nextHeroine.id,
+    at: serverNowMs,
+    message: `Lot ${nextLotIndex + 1} opened: ${nextHeroine.name ?? nextHeroine.id}.`,
+  });
+
+  return {
+    nextState: current,
+    result: {
+      skippedHeroineId: lot.heroineId,
+      skippedLotIndex: lot.lotIndex,
+      voidedBidCount,
+      voidedStudioName,
+      exhausted: false,
+      nextLotIndex,
+      nextHeroineId: nextHeroine.id,
+      alreadySkipped: false,
+    },
+  };
+}
+
+/**
+ * Host-only atomic transition to SKIP the entire current auction set (voiding any
+ * bids on the active lot and skipping every remaining heroine in `targetSet`).
+ */
+export function applySkipSetTransition(
+  current: RoomState,
+  params: {
+    uid: string;
+    targetSet?: AuctionSet;
+    heroineById: Map<string, Pick<HeroinePublic, 'id' | 'set' | 'popularityTier'> & { name?: string }>;
+    serverNowMs: number;
+  },
+): TransitionOutcome<SkipSetResult> {
+  const { uid, targetSet, heroineById, serverNowMs } = params;
+  if (current.metadata.hostUid !== uid) {
+    return { abortReason: 'Only the room host can skip an entire set.', statusCode: 403 };
+  }
+  if (current.metadata.status !== 'active') {
+    return { abortReason: `Room is not active (status: ${current.metadata.status}).`, statusCode: 409 };
+  }
+  if (!current.auction?.currentLot || !current.auction.progress) {
+    return { abortReason: 'Auction lot is not active.', statusCode: 409 };
+  }
+
+  syncCurrentLotFromLiveBid(current);
+  const lot = current.auction.currentLot;
+  const progress = current.auction.progress;
+  const activeSet = targetSet ?? lot.set;
+
+  if (lot.set !== activeSet) {
+    return {
+      abortReason: `Active set is ${lot.set}, cannot skip ${activeSet}.`,
+      statusCode: 409,
+    };
+  }
+  if (lot.status === 'closed') {
+    return { abortReason: 'Current lot is already closed.', statusCode: 409 };
+  }
+
+  if (!current.auction.completedLots) current.auction.completedLots = {};
+  const skippedHeroineIds: string[] = [];
+  const voidedBidCount = lot.bidCount;
+
+  // 1. Mark currently open lot as SKIPPED without deducting purse
+  lot.status = 'closed';
+  lot.closedAt = serverNowMs;
+  lot.outcome = 'SKIPPED';
+  const liveCore = getLiveBidCore(current.liveBid);
+  if (liveCore && liveCore.lotIndex === lot.lotIndex) {
+    liveCore.status = 'closed';
+  }
+  current.auction.completedLots[`lot_${lot.lotIndex}`] = {
+    lotIndex: lot.lotIndex,
+    heroineId: lot.heroineId,
+    set: lot.set,
+    outcome: 'SKIPPED',
+    ...(isQuarterCrRoom(current.metadata) ? { finalPriceQuarterCr: 0 } : { finalPriceHalfCr: 0 }),
+    winnerUid: null,
+    winnerStudioName: null,
+    bidCount: voidedBidCount,
+    closedAt: serverNowMs,
+    ...(lot.isReopenedRound ? { isReopenedRound: true } : {}),
+  };
+  skippedHeroineIds.push(lot.heroineId);
+  progress.processedCount = (progress.processedCount ?? 0) + 1;
+
+  // 2. Skip all subsequent remaining heroines belonging to `activeSet`
+  let cursorLotIndex = lot.lotIndex;
+  let nextIdx = progress.currentIndex + 1;
+  while (nextIdx < progress.lotOrder.length) {
+    const candidateId = progress.lotOrder[nextIdx];
+    const h = heroineById.get(candidateId);
+    if (!h || h.set !== activeSet) break;
+
+    cursorLotIndex += 1;
+    current.auction.completedLots[`lot_${cursorLotIndex}`] = {
+      lotIndex: cursorLotIndex,
+      heroineId: candidateId,
+      set: activeSet,
+      outcome: 'SKIPPED',
+      ...(isQuarterCrRoom(current.metadata) ? { finalPriceQuarterCr: 0 } : { finalPriceHalfCr: 0 }),
+      winnerUid: null,
+      winnerStudioName: null,
+      bidCount: 0,
+      closedAt: serverNowMs,
+      ...(progress.reopenedPhase ? { isReopenedRound: true } : {}),
+    };
+    skippedHeroineIds.push(candidateId);
+    progress.processedCount = (progress.processedCount ?? 0) + 1;
+    nextIdx += 1;
+  }
+
+  const skippedSetLookup = new Set(skippedHeroineIds);
+  progress.skippedHeroineIds = Array.from(
+    new Set([...(progress.skippedHeroineIds ?? []), ...skippedHeroineIds]),
+  );
+  progress.passedHeroineIds = (progress.passedHeroineIds ?? []).filter(
+    (id) => !skippedSetLookup.has(id) && heroineById.get(id)?.set !== activeSet,
+  );
+
+  appendActivityEvent(current, {
+    id: `set_skipped_${lot.lotIndex}_${activeSet.replace(/\s+/g, '_')}`,
+    type: 'SET_SKIPPED',
+    lotIndex: lot.lotIndex,
+    heroineId: lot.heroineId,
+    at: serverNowMs,
+    message: `Host skipped ${skippedHeroineIds.length} remaining heroine(s) in ${activeSet}${
+      voidedBidCount > 0 ? ' (current bids voided)' : ''
+    }.`,
+  });
+
+  // 3. Advance to the first heroine of the next set (or reopened/exhausted state)
+  let nextHeroineId = progress.lotOrder[nextIdx];
+  if (!nextHeroineId) {
+    const passed = progress.passedHeroineIds ?? [];
+    if (needsReopenedPassedLots(current.players) && passed.length > 0) {
+      progress.lotOrder = [...passed];
+      progress.passedHeroineIds = [];
+      progress.currentIndex = 0;
+      progress.reopenedPhase = true;
+      nextIdx = 0;
+      nextHeroineId = progress.lotOrder[0];
+    } else {
+      progress.currentIndex = progress.lotOrder.length;
+      return {
+        nextState: current,
+        result: {
+          skippedSet: activeSet,
+          skippedCount: skippedHeroineIds.length,
+          skippedHeroineIds,
+          voidedBidCount,
+          exhausted: true,
+          nextLotIndex: -1,
+        },
+      };
+    }
+  }
+
+  const nextHeroine = heroineById.get(nextHeroineId);
+  if (!nextHeroine) {
+    return { abortReason: `Next heroine ${nextHeroineId} not found in catalogue.`, statusCode: 409 };
+  }
+
+  const nextLotIndex = cursorLotIndex + 1;
+  progress.currentIndex = nextIdx;
+  openLotInRoom({ current, heroine: nextHeroine, lotIndex: nextLotIndex, serverNowMs });
+
+  appendActivityEvent(current, {
+    id: `lot_${nextLotIndex}_started`,
+    type: 'NEXT_HEROINE_STARTED',
+    lotIndex: nextLotIndex,
+    heroineId: nextHeroine.id,
+    heroineName: nextHeroine.name ?? nextHeroine.id,
+    at: serverNowMs,
+    message: `Lot ${nextLotIndex + 1} opened (${nextHeroine.set}): ${nextHeroine.name ?? nextHeroine.id}.`,
+  });
+
+  return {
+    nextState: current,
+    result: {
+      skippedSet: activeSet,
+      skippedCount: skippedHeroineIds.length,
+      skippedHeroineIds,
+      voidedBidCount,
+      exhausted: false,
+      nextLotIndex,
+      nextHeroineId: nextHeroine.id,
     },
   };
 }

@@ -140,17 +140,19 @@ describe('Phase 8: Quarter-Cr Bid Progression, Sets, Team Centre, Activity Centr
         u2: makeV2Player({ uid: 'u2', studioName: 'Cauvery Pictures', joinOrder: 1 }),
       },
       liveBid: {
-        ...buildLiveBidForLot({
-          heroine: { id: '1473119', set: 'Trending South Indian Heroines', popularityTier: 3 },
-          lotIndex: 0,
-          remainingBasePricesQuarterCr: Array.from({ length: 20 }, () => 4),
-          serverNowMs: 1000,
-          unitVersion: 2,
-        }),
-        currentPriceQuarterCr: 7, // ₹1.75 Cr
-        highestBidderUid: 'u2',
-        highestBidderStudioName: 'Cauvery Pictures',
-        bidCount: 4,
+        bidState: {
+          ...buildLiveBidForLot({
+            heroine: { id: '1473119', set: 'Trending South Indian Heroines', popularityTier: 3 },
+            lotIndex: 0,
+            remainingBasePricesQuarterCr: Array.from({ length: 20 }, () => 4),
+            serverNowMs: 1000,
+            unitVersion: 2,
+          }).bidState,
+          currentPriceQuarterCr: 7, // ₹1.75 Cr
+          highestBidderUid: 'u2',
+          highestBidderStudioName: 'Cauvery Pictures',
+          bidCount: 4,
+        },
       },
       auction: {
         currentLot: {
