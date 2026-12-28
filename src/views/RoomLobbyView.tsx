@@ -1,8 +1,10 @@
 import { useState } from 'react';
 import {
+  ALLOWED_LOT_DURATION_SECONDS,
   MULTIPLAYER_MIN_PLAYERS_TO_START,
   buildInvitationUrl,
   buildWhatsAppShareUrl,
+  checkAuctionCapacityFeasibility,
   formatQuarterCr,
   getPlayerPurseQuarterCr,
 } from '../engine/multiplayerRules';
@@ -12,16 +14,29 @@ import { multiplayerApi } from '../firebase/api';
 interface RoomLobbyViewProps {
   room: RoomState;
   currentUid: string;
+  eligibleHeroineCount?: number;
 }
 
-export function RoomLobbyView({ room, currentUid }: RoomLobbyViewProps) {
+export function RoomLobbyView({
+  room,
+  currentUid,
+  eligibleHeroineCount,
+}: RoomLobbyViewProps) {
   const [starting, setStarting] = useState(false);
+  const [updatingTimer, setUpdatingTimer] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copied, setCopied] = useState(false);
 
   const players = Object.values(room.players ?? {}).sort((a, b) => a.joinOrder - b.joinOrder);
   const isHost = room.metadata.hostUid === currentUid;
-  const canStart = isHost && players.length >= MULTIPLAYER_MIN_PLAYERS_TO_START;
+  const lotDurationSec = Math.round((room.metadata.lotDurationMs ?? 10_000) / 1000);
+  const resolvedEligibleCount = eligibleHeroineCount ?? 194;
+  const feasibility = checkAuctionCapacityFeasibility({
+    eligibleHeroineCount: resolvedEligibleCount,
+    studioCount: players.length,
+  });
+  const canStart =
+    isHost && players.length >= MULTIPLAYER_MIN_PLAYERS_TO_START && feasibility.feasible;
   const inviteUrl = buildInvitationUrl(window.location.origin, room.metadata.roomCode);
   const whatsappUrl = buildWhatsAppShareUrl(room.metadata.roomCode, inviteUrl);
 
@@ -32,6 +47,19 @@ export function RoomLobbyView({ room, currentUid }: RoomLobbyViewProps) {
       setTimeout(() => setCopied(false), 2000);
     } catch {
       setCopied(false);
+    }
+  };
+
+  const handleTimerSelect = async (sec: number) => {
+    if (!isHost || updatingTimer || sec === lotDurationSec) return;
+    setError(null);
+    setUpdatingTimer(true);
+    try {
+      await multiplayerApi.updateTimer(room.metadata.roomCode, sec);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : String(err));
+    } finally {
+      setUpdatingTimer(false);
     }
   };
 
@@ -59,10 +87,24 @@ export function RoomLobbyView({ room, currentUid }: RoomLobbyViewProps) {
           </h1>
         </div>
 
-        <span className="px-4 py-2 border-2 border-[#FFB000] bg-[#16121F] text-[#FFB000] text-sm font-extrabold uppercase tracking-wider tabular-money">
-          {players.length} / {room.metadata.maxPlayers} STUDIOS JOINED
-        </span>
+        <div className="flex flex-wrap items-center gap-2">
+          <span className="px-4 py-2 border-2 border-[#FFB000] bg-[#16121F] text-[#FFB000] text-sm font-extrabold uppercase tracking-wider tabular-money">
+            {players.length} {players.length === 1 ? 'STUDIO' : 'STUDIOS'} JOINED
+          </span>
+          <span className="px-3 py-2 border border-[#261F34] bg-[#16121F] text-xs font-bold uppercase tracking-wider text-[#A79FB5] tabular-money">
+            Max Feasible: {feasibility.maxFeasibleStudios} Studios ({resolvedEligibleCount} Eligible Heroines)
+          </span>
+        </div>
       </header>
+
+      {!feasibility.feasible && (
+        <div className="max-w-5xl w-full mx-auto mt-4 border-2 border-[#E0245E] bg-[#1A1019] p-4 text-xs sm:text-sm text-[#F6F1E7]">
+          <strong className="text-[#E0245E] uppercase tracking-wider block mb-1">
+            Minimum Squad Feasibility Warning
+          </strong>
+          {feasibility.reason}
+        </div>
+      )}
 
       <main className="max-w-5xl w-full mx-auto my-8 grid lg:grid-cols-[1.2fr_0.8fr] gap-6 items-start">
         <section className="space-y-3">
@@ -124,13 +166,47 @@ export function RoomLobbyView({ room, currentUid }: RoomLobbyViewProps) {
             </a>
           </div>
 
+          {/* Host-Controlled Auction Timer Selector */}
+          <div className="mt-5 pt-4 border-t border-dashed border-[#17121E]/25">
+            <div className="flex items-center justify-between text-[11px] font-extrabold uppercase tracking-wider text-[#17121E]">
+              <span>Auction Timer</span>
+              <span className="text-[#E0245E] tabular-money">{lotDurationSec}s clock</span>
+            </div>
+            {isHost ? (
+              <div className="mt-2 grid grid-cols-4 gap-1.5">
+                {ALLOWED_LOT_DURATION_SECONDS.map((sec) => {
+                  const selected = sec === lotDurationSec;
+                  return (
+                    <button
+                      key={sec}
+                      type="button"
+                      disabled={updatingTimer}
+                      onClick={() => void handleTimerSelect(sec)}
+                      className={`py-2 text-xs font-extrabold uppercase border tabular-money cursor-pointer transition ${
+                        selected
+                          ? 'bg-[#17121E] border-[#17121E] text-[#FFB000]'
+                          : 'bg-[#F6F1E7] border-[#17121E]/30 text-[#17121E] hover:border-[#17121E]'
+                      }`}
+                    >
+                      {sec}s
+                    </button>
+                  );
+                })}
+              </div>
+            ) : (
+              <p className="mt-1 text-[11px] text-[#17121E]/75">
+                Host configured a {lotDurationSec}-second bid clock per lot.
+              </p>
+            )}
+          </div>
+
           {error && (
             <div className="mt-4 p-2.5 border border-[#E0245E] text-xs text-[#E0245E]">
               {error}
             </div>
           )}
 
-          <div className="mt-6 pt-4 border-t border-dashed border-[#17121E]/25">
+          <div className="mt-5 pt-4 border-t border-dashed border-[#17121E]/25">
             {isHost ? (
               <button
                 type="button"
@@ -145,7 +221,7 @@ export function RoomLobbyView({ room, currentUid }: RoomLobbyViewProps) {
                 Waiting for Host…
               </div>
             )}
-            {isHost && !canStart && (
+            {isHost && players.length < MULTIPLAYER_MIN_PLAYERS_TO_START && (
               <p className="text-[11px] text-[#17121E]/75 mt-2 text-center">
                 At least {MULTIPLAYER_MIN_PLAYERS_TO_START} studios must join to start.
               </p>
@@ -156,7 +232,7 @@ export function RoomLobbyView({ room, currentUid }: RoomLobbyViewProps) {
 
       <footer className="max-w-5xl w-full mx-auto border-t border-[#261F34] pt-4 text-xs text-[#A79FB5] flex flex-wrap justify-between gap-2">
         <span>
-          {Math.round((room.metadata.lotDurationMs ?? 10_000) / 1000)}s Lot Timer • Min 15 / Max 20 Signings • ₹100 Cr Starting Purse
+          {lotDurationSec}s Lot Timer • Min 15 / Max 20 Signings • ₹100 Cr Starting Purse
         </span>
         <span>No AI Studios — Real Participants Only</span>
       </footer>

@@ -25,7 +25,7 @@ export function AuctionSetNav({
           <div
             key={setName}
             aria-current={isActive ? 'step' : undefined}
-            className={`flex flex-col items-center justify-center text-center px-3 py-2.5 border transition-colors ${
+            className={`min-w-0 flex flex-col items-center justify-center text-center px-3 py-2.5 border transition-colors ${
               isLastOnMobile ? 'col-span-2 sm:col-span-1' : ''
             } ${
               isActive
@@ -42,7 +42,7 @@ export function AuctionSetNav({
             >
               SET {String(idx + 1).padStart(2, '0')}
             </span>
-            <span className="mt-0.5 font-display-bold text-xs sm:text-[13px] tracking-[0.08em] uppercase whitespace-nowrap">
+            <span className="mt-0.5 font-display-bold text-[11px] sm:text-xs tracking-[0.05em] leading-tight uppercase text-center break-words max-w-full">
               {setName}
             </span>
           </div>

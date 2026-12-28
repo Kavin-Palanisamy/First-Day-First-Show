@@ -18,15 +18,15 @@ export interface AuctionResultFeedItem {
   heroineName: string;
   profilePath: string | null;
   set: AuctionSet;
-  outcome: 'SIGNED' | 'PASSED';
+  outcome: 'SIGNED' | 'PASSED' | 'SKIPPED';
   winnerStudioName: string | null;
   finalPriceQuarterCr: number;
   closedAt: number;
 }
 
 /**
- * Pure helper that extracts ONLY completed HEROINE SIGNED and HEROINE PASSED / UNSOLD
- * results from `room.auction.completedLots` (excluding individual bids / lead changes).
+ * Pure helper that extracts ONLY completed HEROINE SIGNED, HEROINE PASSED / UNSOLD,
+ * and SKIPPED results from `room.auction.completedLots` (excluding individual bids / lead changes).
  */
 export function buildAuctionResultEntries(params: {
   completedLots?: Record<string, CompletedLotRecord>;
@@ -38,7 +38,10 @@ export function buildAuctionResultEntries(params: {
   if (!completedLots) return [];
 
   return Object.values(completedLots)
-    .filter((lot) => lot.outcome === 'SIGNED' || lot.outcome === 'PASSED')
+    .filter(
+      (lot) =>
+        lot.outcome === 'SIGNED' || lot.outcome === 'PASSED' || lot.outcome === 'SKIPPED',
+    )
     .map((lot) => {
       const h = heroineById.get(lot.heroineId);
       return {
@@ -203,6 +206,7 @@ export const ActivityCentre = memo(function ActivityCentre({
             {results.map((item) => {
               const img = getTmdbProfileUrl(item.profilePath, 'w185');
               const isSigned = item.outcome === 'SIGNED';
+              const isSkipped = item.outcome === 'SKIPPED';
               return (
                 <li
                   key={item.id}
@@ -228,10 +232,12 @@ export const ActivityCentre = memo(function ActivityCentre({
                         className={`px-1.5 py-0.5 text-[9px] font-extrabold uppercase tracking-wider shrink-0 ${
                           isSigned
                             ? 'bg-[#1FA67A] text-[#0E0B14]'
-                            : 'bg-[#E0245E] text-[#F6F1E7]'
+                            : isSkipped
+                              ? 'bg-[#2C243D] text-[#FFB000]'
+                              : 'bg-[#E0245E] text-[#F6F1E7]'
                         }`}
                       >
-                        {isSigned ? 'SIGNED' : 'PASSED'}
+                        {item.outcome}
                       </span>
                       <span className="text-sm font-extrabold text-[#F6F1E7] truncate">
                         {item.heroineName}
@@ -242,6 +248,8 @@ export const ActivityCentre = memo(function ActivityCentre({
                         <>
                           Studio: <span className="text-[#EAE1D0] font-semibold">{item.winnerStudioName}</span>
                         </>
+                      ) : isSkipped ? (
+                        'Skipped by host (zero purse deducted)'
                       ) : (
                         'Unsold — no studio signed'
                       )}

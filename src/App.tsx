@@ -232,7 +232,15 @@ export function App() {
           ) : !room || !uid ? (
             <LoadingStage message={`Connecting to room ${route.roomCode}…`} />
           ) : room.metadata.status === 'waiting' ? (
-            <RoomLobbyView room={room} currentUid={uid} />
+            <RoomLobbyView
+              room={room}
+              currentUid={uid}
+              eligibleHeroineCount={
+                heroines.length > 0
+                  ? heroines.filter((h) => h.auctionEligible !== false).length
+                  : undefined
+              }
+            />
           ) : room.metadata.status === 'finished' ? (
             <AwardsNightView
               roomCode={room.metadata.roomCode}

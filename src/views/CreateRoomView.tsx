@@ -65,7 +65,7 @@ export function CreateRoomView({ onBack, onRoomCreated }: CreateRoomViewProps) {
             {createdCode}
           </h1>
           <p className="text-sm text-[#A79FB5] mt-2">
-            Share this invitation link with up to 4 friends (max 5 studios including you).
+            Share this invitation link with participating studios before starting the auction.
           </p>
 
           <div className="mt-5 p-3 border border-[#261F34] bg-[#0E0B14] text-xs text-[#EAE1D0] break-all select-all">
@@ -116,7 +116,7 @@ export function CreateRoomView({ onBack, onRoomCreated }: CreateRoomViewProps) {
           Create Auction Room
         </h1>
         <p className="text-xs sm:text-sm text-[#A79FB5] mt-2">
-          You join as Player 01 and compete alongside up to 4 friends. Purse: ₹100 Cr play money.
+          You join as Player 01 and compete alongside participating studios. Purse: ₹100 Cr play money.
         </p>
 
         <div className="mt-6 space-y-4">

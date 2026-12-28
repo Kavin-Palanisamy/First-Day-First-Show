@@ -46,7 +46,7 @@ export function FilmReelTimer({
           : 'ON THE BLOCK';
 
   return (
-    <div className={`flex items-center min-w-0 ${compact ? 'gap-2.5' : 'gap-4'}`}>
+    <div className={`flex items-center min-w-0 no-bid-select ${compact ? 'gap-2.5' : 'gap-4'}`}>
       <div
         className={`relative flex items-center justify-center shrink-0 ${
           compact ? 'w-20 h-20' : 'w-28 h-28 sm:w-32 sm:h-32'

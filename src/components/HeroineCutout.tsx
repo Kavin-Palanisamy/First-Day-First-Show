@@ -72,7 +72,7 @@ export const HeroineCutout = memo(function HeroineCutout({
   const showPhoto = Boolean(photoUrl) && !imgFailed;
 
   return (
-    <div className="relative flex flex-col items-center">
+    <div className="relative flex flex-col items-center no-bid-select">
       {/* Warm Stage Overhead Spotlight Cone (transform/opacity only) */}
       <div
         aria-hidden="true"

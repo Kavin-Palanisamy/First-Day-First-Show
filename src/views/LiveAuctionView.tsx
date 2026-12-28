@@ -22,7 +22,9 @@ import {
   formatHalfCr,
   formatQuarterCr,
   formatQuarterCrFixed,
+  getLiveBidCore,
   getLiveBidDeadlineMs,
+  getLiveBidPasses,
   getLotBasePriceQuarterCr,
   getLotCurrentPriceQuarterCr,
   getNextBidQuarterCr,
@@ -86,6 +88,7 @@ export function LiveAuctionView({
   const [dismissedMinPrompt, setDismissedMinPrompt] = useState(false);
   const [transitionError, setTransitionError] = useState<string | null>(null);
   const [auctionExhausted, setAuctionExhausted] = useState(false);
+  const [skipConfirm, setSkipConfirm] = useState<null | { mode: 'heroine' | 'set' }>(null);
 
   const closeStateRef = useRef<{ lotIndex: number; inFlight: boolean; attempts: number; nextRetryAt: number }>({
     lotIndex: -1,
@@ -112,38 +115,40 @@ export function LiveAuctionView({
 
   const rawLot = room.auction?.currentLot ?? null;
   const liveBid = liveBidProp !== undefined ? liveBidProp : room.liveBid ?? null;
+  const liveBidCore = useMemo(() => getLiveBidCore(liveBid), [liveBid]);
+  const liveBidPasses = useMemo(() => getLiveBidPasses(liveBid), [liveBid]);
 
   const isV2 = isQuarterCrRoom(room.metadata);
   const lotDurationMs = room.metadata.lotDurationMs ?? MULTIPLAYER_LOT_DURATION_MS;
   const lotDurationSec = Math.round(lotDurationMs / 1000);
 
-  // Single unified lot view: `liveBid` is the authoritative hot state while lot is open;
-  // `auction.currentLot` holds settled close metadata (`outcome`, `closedAt`).
+  // Single unified lot view: `liveBid/bidState` is the authoritative hot state while lot is open;
+  // `liveBid/passes` holds independent PASS records; `auction.currentLot` holds closed settlement metadata.
   const lot: CurrentLotState | null = useMemo(() => {
     if (!rawLot) return null;
-    if (!liveBid || liveBid.lotIndex !== rawLot.lotIndex) return rawLot;
-    const isClosed = rawLot.status === 'closed' || liveBid.status === 'closed';
+    if (!liveBidCore || liveBidCore.lotIndex !== rawLot.lotIndex) return rawLot;
+    const isClosed = rawLot.status === 'closed' || liveBidCore.status === 'closed';
     return {
       ...rawLot,
       status: isClosed ? 'closed' : 'open',
-      ...(liveBid.currentPriceQuarterCr !== undefined
-        ? { currentPriceQuarterCr: liveBid.currentPriceQuarterCr }
+      ...(liveBidCore.currentPriceQuarterCr !== undefined
+        ? { currentPriceQuarterCr: liveBidCore.currentPriceQuarterCr }
         : {}),
-      ...(liveBid.basePriceQuarterCr !== undefined
-        ? { basePriceQuarterCr: liveBid.basePriceQuarterCr }
+      ...(liveBidCore.basePriceQuarterCr !== undefined
+        ? { basePriceQuarterCr: liveBidCore.basePriceQuarterCr }
         : {}),
-      ...(liveBid.currentPriceHalfCr !== undefined
-        ? { currentPriceHalfCr: liveBid.currentPriceHalfCr }
+      ...(liveBidCore.currentPriceHalfCr !== undefined
+        ? { currentPriceHalfCr: liveBidCore.currentPriceHalfCr }
         : {}),
-      highestBidderUid: liveBid.highestBidderUid ? liveBid.highestBidderUid : null,
-      highestBidderStudioName: liveBid.highestBidderStudioName ? liveBid.highestBidderStudioName : null,
-      bidCount: liveBid.bidCount,
-      endsAt: getLiveBidDeadlineMs(liveBid, lotDurationMs),
-      passedUids: liveBid.passes
-        ? Object.keys(liveBid.passes).filter((k) => liveBid.passes![k])
+      highestBidderUid: liveBidCore.highestBidderUid ? liveBidCore.highestBidderUid : null,
+      highestBidderStudioName: liveBidCore.highestBidderStudioName ? liveBidCore.highestBidderStudioName : null,
+      bidCount: liveBidCore.bidCount,
+      endsAt: getLiveBidDeadlineMs(liveBidCore, lotDurationMs),
+      passedUids: liveBidPasses
+        ? Object.keys(liveBidPasses).filter((k) => liveBidPasses[k])
         : rawLot.passedUids ?? [],
     };
-  }, [rawLot, liveBid, lotDurationMs]);
+  }, [rawLot, liveBidCore, liveBidPasses, lotDurationMs]);
 
   const currentHeroine = lot ? heroineById.get(lot.heroineId) ?? null : null;
   const players = useMemo(
@@ -227,23 +232,23 @@ export function LiveAuctionView({
 
   // Record listener arrival & React render latency correlated by (lotIndex, bidCount)
   useEffect(() => {
-    if (!liveBid || liveBid.bidCount <= 0) return;
+    if (!liveBidCore || liveBidCore.bidCount <= 0) return;
     if (liveBidReceivedPerfMs > 0) {
       recordListenerUpdatePerf({
-        lotIndex: liveBid.lotIndex,
-        bidCount: liveBid.bidCount,
+        lotIndex: liveBidCore.lotIndex,
+        bidCount: liveBidCore.bidCount,
         receivedAtPerfMs: liveBidReceivedPerfMs,
-        serverLastBidAt: liveBid.lastBidAt,
+        serverLastBidAt: liveBidCore.lastBidAt,
         serverTimeOffsetMs,
         payloadBytes: JSON.stringify(liveBid).length,
       });
       recordReactRenderPerf({
-        lotIndex: liveBid.lotIndex,
-        bidCount: liveBid.bidCount,
+        lotIndex: liveBidCore.lotIndex,
+        bidCount: liveBidCore.bidCount,
         listenerReceivedPerfMs: liveBidReceivedPerfMs,
       });
     }
-  }, [liveBid, liveBidReceivedPerfMs, serverTimeOffsetMs]);
+  }, [liveBid, liveBidCore, liveBidReceivedPerfMs, serverTimeOffsetMs]);
 
   // Synced clock ticker — stops while paused or after final lot exhaustion
   useEffect(() => {
@@ -468,7 +473,7 @@ export function LiveAuctionView({
     });
     setBusy(true);
     try {
-      const useDirectLiveBid = Boolean(liveBid && liveBid.lotIndex === expectedLotIndex);
+      const useDirectLiveBid = Boolean(liveBidCore && liveBidCore.lotIndex === expectedLotIndex);
       let acceptedQ = expectedAmountQuarterCr;
       let acceptedHalf = expectedAmountHalfCr;
 
@@ -482,6 +487,7 @@ export function LiveAuctionView({
           expectedAmountHalfCr,
           expectedBidCount,
           serverTimeOffsetMs,
+          passes: liveBidPasses,
         });
         acceptedQ = res.amountQuarterCr ?? expectedAmountQuarterCr;
         acceptedHalf = res.amountHalfCr;
@@ -525,7 +531,7 @@ export function LiveAuctionView({
   const handlePassLot = async () => {
     if (!lot || !me || !canPassThisLot || busy) return;
     await runAction(async () => {
-      if (liveBid && liveBid.lotIndex === lot.lotIndex) {
+      if (liveBid && liveBidCore && liveBidCore.lotIndex === lot.lotIndex) {
         await submitDirectPass({
           roomCode: room.metadata.roomCode,
           liveBid,
@@ -625,18 +631,36 @@ export function LiveAuctionView({
             )}
 
             {lot.status === 'open' ? (
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() =>
-                  void runAction(() =>
-                    multiplayerApi.closeLot(room.metadata.roomCode, lot.lotIndex, true),
-                  )
-                }
-                className="px-3 py-1.5 border border-[#E0245E] text-[#E0245E] text-xs font-bold uppercase cursor-pointer"
-              >
-                Close Lot
-              </button>
+              <>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => setSkipConfirm({ mode: 'heroine' })}
+                  className="no-bid-select px-3 py-1.5 border border-[#FFB000]/60 text-[#FFB000] hover:bg-[#FFB000] hover:text-[#17121E] text-xs font-bold uppercase cursor-pointer"
+                >
+                  Skip Heroine
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() => setSkipConfirm({ mode: 'set' })}
+                  className="no-bid-select px-3 py-1.5 border border-[#E0245E]/70 text-[#E0245E] hover:bg-[#E0245E] hover:text-[#F6F1E7] text-xs font-bold uppercase cursor-pointer"
+                >
+                  Skip Set
+                </button>
+                <button
+                  type="button"
+                  disabled={busy}
+                  onClick={() =>
+                    void runAction(() =>
+                      multiplayerApi.closeLot(room.metadata.roomCode, lot.lotIndex, true),
+                    )
+                  }
+                  className="no-bid-select px-3 py-1.5 border border-[#E0245E] text-[#E0245E] text-xs font-bold uppercase cursor-pointer"
+                >
+                  Close Lot
+                </button>
+              </>
             ) : (
               <button
                 type="button"
@@ -836,7 +860,7 @@ export function LiveAuctionView({
                 type="button"
                 disabled={!bidCheck.allowed || busy || bidFeedback.state === 'submitting'}
                 onClick={() => void handlePlaceBid()}
-                className={`w-full py-5 px-4 font-display-condensed text-3xl sm:text-4xl uppercase tracking-wide ${
+                className={`no-bid-select w-full py-5 px-4 font-display-condensed text-3xl sm:text-4xl uppercase tracking-wide ${
                   bidFeedback.state === 'accepted'
                     ? 'bg-[#1FA67A] text-[#0E0B14]'
                     : bidFeedback.state === 'submitting'
@@ -874,7 +898,7 @@ export function LiveAuctionView({
                   type="button"
                   disabled={!canPassThisLot || busy}
                   onClick={() => void handlePassLot()}
-                  className={`px-5 py-3 sm:py-5 border text-center uppercase tabular-money ${
+                  className={`no-bid-select px-5 py-3 sm:py-5 border text-center uppercase tabular-money ${
                     canPassThisLot && !busy
                       ? 'border-[#E0245E] bg-[#16121F] hover:bg-[#E0245E] text-[#F6F1E7] cursor-pointer'
                       : 'border-[#2C243D] bg-[#16121F] text-[#A79FB5] cursor-not-allowed'
@@ -1024,7 +1048,7 @@ export function LiveAuctionView({
                 type="button"
                 disabled={!bidCheck.allowed || busy || bidFeedback.state === 'submitting'}
                 onClick={() => void handlePlaceBid()}
-                className={`py-3.5 px-3 font-display-condensed text-2xl uppercase tracking-wide ${
+                className={`no-bid-select py-3.5 px-3 font-display-condensed text-2xl uppercase tracking-wide ${
                   bidCheck.allowed && !busy
                     ? 'bg-[#FFB000] hover:bg-[#ffc133] text-[#17121E] cursor-pointer'
                     : 'bg-[#0E0B14] border border-[#2C243D] text-[#A79FB5] cursor-not-allowed'
@@ -1044,7 +1068,7 @@ export function LiveAuctionView({
                   type="button"
                   disabled={!canPassThisLot || busy}
                   onClick={() => void handlePassLot()}
-                  className={`px-4 py-3 border text-center uppercase tabular-money ${
+                  className={`no-bid-select px-4 py-3 border text-center uppercase tabular-money ${
                     canPassThisLot && !busy
                       ? 'border-[#E0245E] bg-[#0E0B14] hover:bg-[#E0245E] text-[#F6F1E7] cursor-pointer'
                       : 'border-[#2C243D] bg-[#0E0B14] text-[#A79FB5] cursor-not-allowed'
@@ -1143,7 +1167,7 @@ export function LiveAuctionView({
                     type="button"
                     disabled={!bidCheck.allowed || busy || bidFeedback.state === 'submitting'}
                     onClick={() => void handlePlaceBid()}
-                    className={`py-2.5 px-3 font-display-condensed text-2xl uppercase ${
+                    className={`no-bid-select py-2.5 px-3 font-display-condensed text-2xl uppercase ${
                       bidCheck.allowed && !busy
                         ? 'bg-[#FFB000] text-[#17121E]'
                         : 'bg-[#16121F] border border-[#2C243D] text-[#A79FB5]'
@@ -1162,7 +1186,7 @@ export function LiveAuctionView({
                       type="button"
                       disabled={!canPassThisLot || busy}
                       onClick={() => void handlePassLot()}
-                      className={`px-3.5 py-2 border text-center uppercase tabular-money ${
+                      className={`no-bid-select px-3.5 py-2 border text-center uppercase tabular-money ${
                         canPassThisLot && !busy
                           ? 'border-[#E0245E] bg-[#16121F] text-[#F6F1E7]'
                           : 'border-[#2C243D] bg-[#16121F] text-[#A79FB5]'
@@ -1183,10 +1207,10 @@ export function LiveAuctionView({
         </div>
       )}
 
-      {/* Smart Strategy Panel + Bottom 5 Studio Panels */}
+      {/* Smart Strategy Panel + Dynamic Studio Strip */}
       <footer className="w-full max-w-[1720px] mx-auto px-4 sm:px-8 pb-5 pt-2 space-y-3">
         <StrategyPanel snapshot={strategySnapshot} />
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-4 xl:grid-cols-5 gap-3">
           {players.map((p) => {
             const isLeading = lot.highestBidderUid === p.uid;
             const isMe = p.uid === currentUid;
@@ -1226,6 +1250,74 @@ export function LiveAuctionView({
           })}
         </div>
       </footer>
+
+      {/* Host Skip Confirmation Modal */}
+      {skipConfirm && lot && currentHeroine && (
+        <div
+          className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4"
+          onClick={() => setSkipConfirm(null)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md border-2 border-[#E0245E] bg-[#0E0B14] p-6 space-y-4"
+          >
+            <div className="text-[10px] font-extrabold uppercase tracking-[0.22em] text-[#E0245E]">
+              HOST SKIP CONFIRMATION
+            </div>
+            <h3 className="font-display-condensed text-3xl uppercase text-[#F6F1E7] leading-none">
+              {skipConfirm.mode === 'heroine'
+                ? `Skip ${currentHeroine.name}?`
+                : `Skip Entire ${lot.set} Set?`}
+            </h3>
+            <p className="text-xs text-[#EAE1D0] leading-relaxed">
+              {skipConfirm.mode === 'heroine'
+                ? `${currentHeroine.name} will be recorded as SKIPPED and will never reappear in this room. The auction will immediately advance to the next heroine.`
+                : `All remaining unauctioned heroines in ${lot.set} (including ${currentHeroine.name}) will be marked SKIPPED and the auction will advance directly to the next set.`}
+            </p>
+
+            {hasBids && lot.highestBidderStudioName && (
+              <div className="border border-[#E0245E] bg-[#1A1019] p-3 text-xs text-[#F6F1E7]">
+                <strong className="text-[#E0245E] uppercase block mb-0.5">
+                  Active Bids Will Be Voided
+                </strong>
+                {lot.highestBidderStudioName} currently holds the highest bid of ₹
+                {formatQuarterCr(getLotCurrentPriceQuarterCr(lot, room.metadata.unitVersion))} Cr.
+                Skipping will void all bids with zero purse deduction and record the outcome as
+                SKIPPED.
+              </div>
+            )}
+
+            <div className="flex flex-wrap justify-end gap-2.5 pt-2">
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => setSkipConfirm(null)}
+                className="px-4 py-2 border border-[#261F34] text-xs font-bold uppercase text-[#A79FB5] hover:text-[#F6F1E7] cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={busy}
+                onClick={() => {
+                  const mode = skipConfirm.mode;
+                  setSkipConfirm(null);
+                  void runAction(async () => {
+                    if (mode === 'heroine') {
+                      await multiplayerApi.skipHeroine(room.metadata.roomCode, lot.lotIndex);
+                    } else {
+                      await multiplayerApi.skipSet(room.metadata.roomCode, lot.set);
+                    }
+                  });
+                }}
+                className="px-4 py-2 bg-[#E0245E] hover:bg-[#c81d52] text-[#F6F1E7] text-xs font-extrabold uppercase tracking-wider cursor-pointer"
+              >
+                {skipConfirm.mode === 'heroine' ? 'Confirm Skip Heroine' : 'Confirm Skip Set'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

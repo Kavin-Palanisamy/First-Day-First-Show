@@ -30,7 +30,7 @@ export function HomeView({ onCreateRoom, onJoinRoom, onOpenSets, onOpenCredits }
             FDFS
           </div>
           <span className="text-xs font-extrabold tracking-[0.22em] uppercase text-[#FFB000]">
-            MULTIPLAYER ROOMS • 2–5 STUDIOS
+            MULTIPLAYER ROOMS • LIVE CASTING AUCTION
           </span>
         </div>
         <div className="flex items-center gap-4">
@@ -87,7 +87,7 @@ export function HomeView({ onCreateRoom, onJoinRoom, onOpenSets, onOpenCredits }
           </button>
         </div>
 
-        <div className="mt-10 max-w-4xl mx-auto">
+        <div className="mt-10 max-w-5xl mx-auto">
           <AuctionSetNav activeSet="Trending South Indian Heroines" />
         </div>
 

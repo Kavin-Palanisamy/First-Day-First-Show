@@ -17,7 +17,7 @@ export function MechanicalPrice({
   const formatted = formatCrores(amount);
 
   return (
-    <div className="flex flex-col min-w-0">
+    <div className="flex flex-col min-w-0 no-bid-select">
       <span className="text-[11px] sm:text-xs font-bold tracking-[0.2em] uppercase text-[#A79FB5] mb-1">
         {label}
       </span>
